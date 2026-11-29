@@ -494,6 +494,7 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
 
 
 .scorenum{position:relative;width:100%;margin:0}
+.appver{text-align:center;color:var(--muted);font-size:12px;margin:26px 0 4px;letter-spacing:.04em}
 .emoicon{position:absolute;right:0;top:0;z-index:2;width:44px;height:44px;border-radius:22px;background:var(--s2);display:grid;place-items:center;padding:0;margin:0;font-size:22px}
 #emoCycle{display:inline-block}
 #emoCycle.bump{animation:pop .35s var(--ease-spring)}
@@ -692,6 +693,7 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
       <div class="row" id="rLogs"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg></div><div class="tx"><div class="tt">Логи и ошибки</div><div class="vv" id="logStatus"></div></div><span class="ch">›</span></div>
       <div class="row" id="rRem"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></div><div class="tx"><div class="tt">Напоминание</div><div class="vv" id="remStatus"></div></div><span class="ch">›</span></div>
       <div class="row danger" id="rWipe"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg></div><div class="tx"><div class="tt">Удалить все данные</div></div></div>
+      <div class="appver">Версия файла: v30</div>
     </div>
   </section>
 </div>
@@ -893,7 +895,46 @@ const MEM_TEXT_MAX = 300;  // символов в одном факте
 const MEM_INJECT = 80;     // сколько последних фактов уходит в промт
 let memories = store.get(MEM_K, []);
 if(!Array.isArray(memories)) memories = [];
-function saveMemories(){ store.set(MEM_K, memories); }
+const MEM_FILE = 'память.md';   // одна память на все чаты: файл в Папке ИИ, его ИИ читает первым
+function memFileTextOf(list){
+  return '# Память о пользователе\n\nОбщая для всех чатов. Факты, которые ИИ сохранил или человек добавил. Читать перед ответом.\n\n'
+    + (list || []).map(m => '- [' + m.id + '] ' + String(m.text).replace(/\s*\n\s*/g, ' ')).join('\n') + '\n';
+}
+function memFileText(){ return memFileTextOf(memories); }
+function parseMemFile(text, known){
+  const kn = new Map((known || []).map(m => [m.id, m]));
+  const nowIso = new Date().toISOString();
+  return String(text || '').split('\n').map(l => l.match(/^- \[([^\]]+)\] (.+)$/)).filter(Boolean).map(m => {
+    const k = kn.get(m[1]);
+    return { id: m[1], text: m[2].trim(), when: k?.when || nowIso, src: k?.src || 'ai' };
+  });
+}
+function saveMemories(){ store.set(MEM_K, memories); fsWrite(MEM_FILE, memFileText(), false); }
+// что сейчас в памяти: файл главнее, если его нет — прежнее хранилище
+function memNow(){
+  const f = fsFind(MEM_FILE);
+  const known = (store.get(MEM_K, []) || []).filter(isMem);
+  return f ? parseMemFile(f.text, known) : known;
+}
+// записать список прямо в хранилище Папки (используется при импорте, до перезагрузки)
+function writeMemFileDirect(list){
+  const arr = store.get(FS_K, []);
+  const text = memFileTextOf(list);
+  const nowIso = new Date().toISOString();
+  const i = arr.findIndex(f => f.name === MEM_FILE);
+  if(i >= 0) arr[i] = { ...arr[i], text, upd: nowIso };
+  else arr.push({ name: MEM_FILE, text, when: nowIso, upd: nowIso, src: 'ai', ver: [] });
+  store.set(FS_K, arr);
+}
+// при старте файл — источник правды; без файла создаём его из прежней памяти
+function syncMemFile(){
+  const known = (store.get(MEM_K, []) || []).filter(isMem);
+  const f = fsFind(MEM_FILE);
+  if(f) memories = parseMemFile(f.text, known.concat(memories));
+  else memories = known;
+  store.set(MEM_K, memories);
+  if(!f && memories.length) fsWrite(MEM_FILE, memFileText(), false);
+}
 function isMem(m){ return m && typeof m.id === 'string' && typeof m.text === 'string' && m.text.length && typeof m.when === 'string' && !isNaN(new Date(m.when)); }
 function addMem(text, src){
   const t = String(text || '').trim().slice(0, MEM_TEXT_MAX);
@@ -1026,6 +1067,9 @@ function buildReviewPrompt(days){
   return 'Составь обзор за последние ' + days + ' ' + plural(days, ['день','дня','дней']) + ' по дневнику состояния.' + name + ' Отвечай по-русски, живым текстом, как наблюдение близкого человека, без канцелярита.\n\nДанные (записи и локальная статистика):\n' + JSON.stringify(stat, null, 1) + (reviewEntriesBlock(days) ? '\n\nЗаписи:\n' + reviewEntriesBlock(days) : '\n\nЗаписей за период нет — так и скажи мягко, без упрёка, и напомни, что можно просто начать.') + '\n\nКак писать обзор: сначала общая картина и динамика (стало легче или тяжелее к концу периода, опирайся на даты и оценки, а не выдумывай), затем что повторялось — темы, теги, дни недели, эмоции; что помогало или мешало, если это видно из текстов. Один маленький практичный вывод на будущее. 6–10 предложений, без заголовков, таблиц и списков. Не пересказывай каждую запись и не ставь диагнозов. Направление шкалы: 1 — легко, 10 — очень тяжело.' + (memBlock() ? '\n\nТакже учитывай факты из памяти о пользователе, если они помогают понять период.' : '');
 }
 const CRUD_TOOLS_RULES = '\n\nЗаписи дневника (инструменты add_entry, edit_entry, delete_entry):\n- add_entry создаёт запись: текст и тяжесть 1–10 обязательны, можно добавить теги и до пяти эмоций. Пользователь подтверждает каждое создание; если отказал, не настаивай и не вызывай повторно с тем же текстом.\n- edit_entry меняет запись по id: передаются только поля, которые нужно поменять. Сначала открой запись через get_entry, чтобы увидеть текущий текст и не стереть лишнего.\n- delete_entry удаляет запись целиком, тоже с подтверждением. Направление шкалы: 1 — легко, 10 — очень тяжело.\n- Не создавай, не правь и не удаляй записи без просьбы человека или явной пользы. В тяжёлых темах сначала поддержи, записи трогай только по просьбе.';
+const V30_TOOLS_RULES = '\n\nНовые инструменты:\n- calc: точные вычисления. Используй для арифметики, а не прикидывай в уме. Передай выражение: числа, + - * / ^ %, скобки, sqrt, abs, round, floor, ceil, ln, log, sin, cos, tan, pi, e.\n- entries_by_date, list_photos, missing_days, export_period: даты только в формате YYYY-MM-DD. weekdays: 0 — воскресенье, 1 — понедельник … 6 — суббота.\n- compare_periods, tag_stats, emotion_stats: считают по записям. Цифры бери из результата инструмента, не выдумывай. Выводы делай осторожно: совпадение в нескольких записях — не причина.\n- export_period сохраняет записи периода в файл Папки ИИ. Используй, когда человек просит выгрузку или обзор в файл.\n- tags_rename переименовывает или объединяет теги во всех записях, пользователь подтверждает.\n- ask_choice задаёт вопрос с готовыми вариантами, когда удобнее выбрать, чем напечатать. Вариантов от 2 до 4.';
+const MEM_FILE_RULES = '\n\nОбщая память (файл «' + MEM_FILE + '» в Папке ИИ, одна на все разговоры):\n- В каждом новом сообщении пользователя сначала вызови fs_read с name «' + MEM_FILE + '» и учти, что там написано. Это нужно даже для приветствия и короткого вопроса без задачи. Если файла нет, продолжай без него.\n- Только после этого отвечай или выполняй задачу.\n- Новые факты добавляй инструментом remember, удаляй forget. Не переписывай этот файл через fs_write и fs_edit.';
+
 const CHAT_TOOLS_RULES = '\n\nПрошлые диалоги (инструменты list_chats, read_chat):\n- list_chats показывает архив прошлых разговоров: заголовок, дату и объём. Подтверждения не требует.\n- read_chat читает диалог целиком, и каждый раз пользователь подтверждает чтение. Не вызывай без нужды: если человек говорит «в том разговоре» или «раньше мы обсуждали», сначала посмотри list_chats и уточни, о каком диалоге речь, если их несколько.\n- Содержание прошлых диалогов — личные разговоры: не пересказывай их целиком без просьбы, отвечай по существу вопроса.';
 
 const PROXY_OC = (store.get('mdiary.proxy', '') || '').trim();
@@ -2251,7 +2295,7 @@ function buildSystem(withTools = true){
   const who = userName() ? `\n\nИмя из профиля: ${userName()}. Если пользователь в диалоге назвал себя или попросил называть иначе, используй то имя, которое он назвал.` : '';
   const sum = summary ? `\n\nСводка более ранней части разговора:\n${summary}` : '';
   const now = new Date().toLocaleString('ru-RU', {weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit'});
-  return (withTools ? systemPrompt : systemPrompt.split('\n\nИнструменты:')[0]) + aboutBlock() + memBlock() + (withTools ? THOUGHTS_RULES : '') + (withTools ? MEM_TOOLS_RULES : '') + (withTools ? fsBlock() : '') + (withTools ? FS_TOOLS_RULES : '') + (withTools ? CRUD_TOOLS_RULES : '') + (withTools ? CHAT_TOOLS_RULES : '') + '\n\nСейчас: ' + now + '.' + '\n\nШкала тяжести из записей: 1 — легко, 10 — очень тяжело. Чем больше число, тем тяжелее день.' + who + (body ? '\n\nПрикреплённые записи пользователя (учитывай их в контексте, но не пересказывай):\n' + body : '\n\nЗаписи пользователем не прикреплены.') + sum;
+  return (withTools ? systemPrompt : systemPrompt.split('\n\nИнструменты:')[0]) + aboutBlock() + (withTools ? '' : memBlock()) + (withTools ? THOUGHTS_RULES : '') + (withTools ? MEM_TOOLS_RULES : '') + (withTools ? fsBlock() : '') + (withTools ? FS_TOOLS_RULES : '') + (withTools ? CRUD_TOOLS_RULES : '') + (withTools ? V30_TOOLS_RULES + MEM_FILE_RULES : '') + (withTools ? CHAT_TOOLS_RULES : '') + '\n\nСейчас: ' + now + '.' + '\n\nШкала тяжести из записей: 1 — легко, 10 — очень тяжело. Чем больше число, тем тяжелее день.' + who + (body ? '\n\nПрикреплённые записи пользователя (учитывай их в контексте, но не пересказывай):\n' + body : '\n\nЗаписи пользователем не прикреплены.') + sum;
 }
 // сообщения, которые уходят в API: всё, что не сжато и не ошибка
 const liveHistory = () => chat.filter(x => !x.err && !x.c).map(x => ({ role: x.role, content: x.role === 'assistant' && x.toolLog ? '[Служебно: в этом ответе использовались инструменты. Результаты: ' + x.toolLog + ']\n' + x.content : x.content }));
@@ -2570,7 +2614,17 @@ const TOOLS = [
   { type:'function', function:{ name:'fs_search', description:'Найти строки с текстом внутри файла: возвращает совпадения с номерами строк. По умолчанию простой поиск без регистра; regex:true — только если уверенно в регулярных выражениях.', parameters:{ type:'object', properties:{ name:{ type:'string', description:'точное имя файла' }, query:{ type:'string', description:'что искать' }, regex:{ type:'boolean', description:'true — интерпретировать query как регулярное выражение' } }, required:['name','query'] } } },
   { type:'function', function:{ name:'fs_copy', description:'Создать копию файла с новым именем. Цель не перезаписывается: если такое имя уже есть — отказ.', parameters:{ type:'object', properties:{ name:{ type:'string', description:'точное имя исходного файла' }, new_name:{ type:'string', description:'имя копии' } }, required:['name','new_name'] } } },
   { type:'function', function:{ name:'list_chats', description:'Список прошлых диалогов из архива: заголовок, дата архивации, число сообщений. Подтверждения не требует. id из списка нужен для read_chat.', parameters:{ type:'object', properties:{} } } },
-  { type:'function', function:{ name:'read_chat', description:'Прочитать прошлый диалог целиком по id из list_chats. Пользователь подтверждает каждый раз. Используй, когда человеку нужно, что было в том разговоре.', parameters:{ type:'object', properties:{ id:{ type:'string', description:'id диалога из list_chats' } }, required:['id'] } } }
+  { type:'function', function:{ name:'read_chat', description:'Прочитать прошлый диалог целиком по id из list_chats. Пользователь подтверждает каждый раз. Используй, когда человеку нужно, что было в том разговоре.', parameters:{ type:'object', properties:{ id:{ type:'string', description:'id диалога из list_chats' } }, required:['id'] } } },
+  { type:'function', function:{ name:'calc', description:'Точное вычисление выражения, а не прикидка. Поддерживаются числа, + - * / ^ %, скобки, sqrt, abs, round, floor, ceil, ln, log, sin, cos, tan, pi, e. Подтверждения не нужно.', parameters:{ type:'object', properties:{ expression:{ type:'string', description:'например (12.5 + 7) * 3' } }, required:['expression'] } } },
+  { type:'function', function:{ name:'entries_by_date', description:'Записи за период по датам YYYY-MM-DD (границы включительно). Можно оставить только выбранные дни недели. Возвращает id, дату, тяжесть, теги и начало текста.', parameters:{ type:'object', properties:{ from:{ type:'string', description:'начало, YYYY-MM-DD' }, to:{ type:'string', description:'конец, YYYY-MM-DD; если не указан, равен from' }, weekdays:{ type:'array', items:{ type:'integer' }, description:'дни недели: 0 — воскресенье … 6 — суббота' }, limit:{ type:'integer', description:'сколько записей вернуть, до 50' } }, required:['from'] } } },
+  { type:'function', function:{ name:'compare_periods', description:'Сравнивает последние N дней с предыдущими N днями: количество записей, средняя, максимум и минимум, изменение средней тяжести.', parameters:{ type:'object', properties:{ days:{ type:'integer', description:'длина периода, от 1 до 180' } }, required:['days'] } } },
+  { type:'function', function:{ name:'tag_stats', description:'Теги с количеством записей и средней тяжестью. Без days — за всё время.', parameters:{ type:'object', properties:{ days:{ type:'integer', description:'за сколько дней, до 365' } } } } },
+  { type:'function', function:{ name:'emotion_stats', description:'Эмоции (эмодзи) из записей: сколько раз встречается каждая и средняя тяжесть записей с ней. Без days — за всё время.', parameters:{ type:'object', properties:{ days:{ type:'integer', description:'за сколько дней, до 365' } } } } },
+  { type:'function', function:{ name:'missing_days', description:'Дни без записей за последние N дней (сегодня включительно). Показывает, есть ли сегодня запись.', parameters:{ type:'object', properties:{ days:{ type:'integer', description:'за сколько дней, до 90' } }, required:['days'] } } },
+  { type:'function', function:{ name:'list_photos', description:'Записи с фото за период: id записи, дата, число фото. Фото посмотреть через see_photo.', parameters:{ type:'object', properties:{ from:{ type:'string', description:'YYYY-MM-DD, необязательно' }, to:{ type:'string', description:'YYYY-MM-DD, необязательно' }, limit:{ type:'integer', description:'до 50' } } } } },
+  { type:'function', function:{ name:'export_period', description:'Сохраняет записи за период в markdown-файл в Папке ИИ. Нужен, когда человек просит выгрузку или обзор в файл. Существующий файл не перезаписывает.', parameters:{ type:'object', properties:{ from:{ type:'string', description:'YYYY-MM-DD' }, to:{ type:'string', description:'YYYY-MM-DD; если не указан, равен from' }, name:{ type:'string', description:'имя файла, по умолчанию «записи/дата_дата.md»' } }, required:['from'] } } },
+  { type:'function', function:{ name:'tags_rename', description:'Переименовывает тег во всех записях, а если тег «to» уже есть, объединяет их. Пользователь подтверждает.', parameters:{ type:'object', properties:{ from:{ type:'string', description:'текущий тег без #' }, to:{ type:'string', description:'новый тег без #' } }, required:['from','to'] } } },
+  { type:'function', function:{ name:'ask_choice', description:'Задаёт человеку вопрос с готовыми вариантами ответа и ждёт выбора. Вариантов от 2 до 4. Используй, когда ответ проще выбрать, чем напечатать.', parameters:{ type:'object', properties:{ question:{ type:'string' }, options:{ type:'array', items:{ type:'string' }, description:'от 2 до 4 коротких вариантов' } }, required:['question','options'] } } },
 ];
 const TOOL_NAMES = { search_entries:'Поиск по записям', get_stats:'Статистика', get_entry:'Открываю запись', add_entry:'Создаю запись', edit_entry:'Изменяю запись', delete_entry:'Удаляю запись', remember:'Запоминаю факт', forget:'Удаляю из памяти', fs_list:'Смотрю папку', fs_read:'Читаю файл', fs_write:'Пишу файл', fs_delete:'Удаляю файл', fs_edit:'Правлю файл', fs_lines:'Читаю строки', fs_search:'Ищу в файле', fs_copy:'Копирую файл', see_photo:'Смотрю фото', list_chats:'Ищу прошлые диалоги', read_chat:'Читаю прошлый диалог' };
 const STATUS_NAMES = { run:'выполняется', done:'готово', wait:'ждёт подтверждения', rejected:'отклонено' };
@@ -2579,6 +2633,91 @@ function matchEntry(e, q){
   const t = String(q || '').toLowerCase().trim().replace(/^#+/, '');
   if(!t) return false;
   return String(e.text).toLowerCase().includes(t) || (e.tags || []).some(g => String(g).toLowerCase().includes(t));
+}
+const V30_NAMES = { calc:'Считаю', entries_by_date:'Записи за даты', compare_periods:'Сравнение периодов', tag_stats:'Статистика тегов', emotion_stats:'Статистика эмоций', missing_days:'Дни без записей', list_photos:'Фото за период', export_period:'Выгрузка в папку', tags_rename:'Переименование тега', ask_choice:'Вопрос с вариантами' };
+Object.assign(TOOL_NAMES, V30_NAMES);
+const isDay = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+function localDay(iso){
+  const d = new Date(iso);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// безопасный калькулятор: рекурсивный разбор, без eval
+function safeCalc(src){
+  const text = String(src || '').replace(/\u00d7/g, '*').replace(/\u00f7/g, '/').replace(/,/g, '.').replace(/\s+/g, '');
+  if(!text || text.length > 200) throw new Error('пустое или слишком длинное выражение');
+  const re = /\d+(\.\d+)?|[A-Za-z]+|\*\*|[-+*/^%()]/y;
+  const toks = []; let pos = 0;
+  while(pos < text.length){
+    re.lastIndex = pos;
+    const m = re.exec(text);
+    if(!m) throw new Error('не понимаю символ «' + text[pos] + '»');
+    toks.push(m[0]); pos = re.lastIndex;
+  }
+  const FN = { sqrt:Math.sqrt, abs:Math.abs, round:Math.round, floor:Math.floor, ceil:Math.ceil, ln:Math.log, log:Math.log10, sin:Math.sin, cos:Math.cos, tan:Math.tan };
+  const CONST = { pi:Math.PI, e:Math.E };
+  let i = 0;
+  const peek = () => toks[i];
+  const eat = () => toks[i++];
+  const closeParen = () => { if(eat() !== ')') throw new Error('не хватает закрывающей скобки'); };
+  function expr(){
+    let v = term();
+    while(peek() === '+' || peek() === '-'){ const op = eat(); const r = term(); v = op === '+' ? v + r : v - r; }
+    return v;
+  }
+  function term(){
+    let v = unary();
+    while(peek() === '*' || peek() === '/' || peek() === '%'){
+      const op = eat(); const r = unary();
+      v = op === '*' ? v * r : op === '/' ? v / r : v % r;
+    }
+    return v;
+  }
+  function unary(){
+    if(peek() === '-'){ eat(); return -unary(); }
+    if(peek() === '+'){ eat(); return unary(); }
+    return power();
+  }
+  function power(){
+    const b = atom();
+    if(peek() === '^' || peek() === '**'){ eat(); return Math.pow(b, unary()); }
+    return b;
+  }
+  function atom(){
+    const t = eat();
+    if(t === undefined) throw new Error('выражение обрывается');
+    if(t === '('){ const v = expr(); closeParen(); return v; }
+    if(/^\d/.test(t)) return parseFloat(t);
+    const low = t.toLowerCase();
+    if(Object.prototype.hasOwnProperty.call(CONST, low)) return CONST[low];
+    if(Object.prototype.hasOwnProperty.call(FN, low)){
+      if(eat() !== '(') throw new Error('после ' + t + ' нужны скобки');
+      const v = expr(); closeParen(); return FN[low](v);
+    }
+    throw new Error('неизвестное слово «' + t + '»');
+  }
+  const v = expr();
+  if(i < toks.length) throw new Error('лишнее в конце выражения');
+  if(!Number.isFinite(v)) throw new Error('результат не число (деление на ноль?)');
+  return v;
+}
+// вопрос с вариантами: открывает шторку с кнопками, возвращает выбранный вариант или null
+function choiceAsk(question, options){
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if(done) return; done = true; resolve(v); };
+    const close = sheet(question, sh => {
+      options.forEach((o, i) => {
+        const b = document.createElement('button'); b.className = 'btn ghost wide';
+        b.style.marginTop = i ? '8px' : '0'; b.textContent = o;
+        b.onclick = () => { finish(o); close(); };
+        sh.appendChild(b);
+      });
+      const skip = document.createElement('button'); skip.className = 'btn ghost wide'; skip.style.marginTop = '8px'; skip.textContent = 'Пропустить';
+      skip.onclick = () => { finish(null); close(); };
+      sh.appendChild(skip);
+    });
+    setTimeout(() => finish(null), 10 * 60e3);
+  });
 }
 function runTool(name, a){
   if(name === 'list_chats'){
@@ -2677,6 +2816,86 @@ function runTool(name, a){
   if(name === 'get_entry'){
     const e = entries.find(x => x.id === a.id);
     return e ? { id:e.id, when:e.when, score:e.score, text:e.text } : { error: 'запись не найдена' };
+  }
+  if(name === 'calc'){
+    try { return { ok:true, expression:String(a.expression || ''), result:+safeCalc(a.expression).toPrecision(12) }; }
+    catch(e){ return { ok:false, reason:e.message }; }
+  }
+  if(name === 'entries_by_date'){
+    const from = String(a.from || '');
+    if(!isDay(from)) return { ok:false, reason:'from нужен в формате YYYY-MM-DD' };
+    const to = isDay(a.to) ? a.to : from;
+    const wd = Array.isArray(a.weekdays) ? a.weekdays.map(Number).filter(n => n >= 0 && n <= 6) : [];
+    const lim = Math.min(Math.max(a.limit || 20, 1), 50);
+    const hits = entries.filter(e => { const d = localDay(e.when); return d >= from && d <= to && (!wd.length || wd.includes(new Date(e.when).getDay())); })
+      .sort((x, y) => y.when.localeCompare(x.when));
+    return { from, to, total: hits.length, results: hits.slice(0, lim).map(e => ({ id:e.id, when:e.when, score:e.score, tags:e.tags || [], preview:String(e.text).slice(0, 140) })) };
+  }
+  if(name === 'compare_periods'){
+    const n = Math.min(Math.max(a.days || 7, 1), 180);
+    const now = Date.now(), cut1 = now - n * 864e5, cut2 = now - 2 * n * 864e5;
+    const cur = entries.filter(e => new Date(e.when).getTime() >= cut1);
+    const prev = entries.filter(e => { const t = new Date(e.when).getTime(); return t >= cut2 && t < cut1; });
+    const summ = list => {
+      if(!list.length) return { count:0, avg:null };
+      const sc = list.map(e => e.score);
+      return { count:list.length, avg:+(sc.reduce((x, y) => x + y, 0) / sc.length).toFixed(1), max:Math.max(...sc), min:Math.min(...sc) };
+    };
+    const c = summ(cur), p = summ(prev);
+    return { days:n, current:c, previous:p, avg_change: (c.avg !== null && p.avg !== null) ? +(c.avg - p.avg).toFixed(1) : null, note:'тяжесть: чем больше, тем тяжелее' };
+  }
+  if(name === 'tag_stats'){
+    const days = a.days ? Math.min(Math.max(a.days, 1), 365) : null;
+    const from = days ? Date.now() - days * 864e5 : 0;
+    const m = {};
+    entries.filter(e => !days || new Date(e.when).getTime() >= from).forEach(e => (e.tags || []).forEach(t => { (m[t] = m[t] || []).push(e.score); }));
+    const rows = Object.entries(m).map(([tag, sc]) => ({ tag, count:sc.length, avg:+(sc.reduce((x, y) => x + y, 0) / sc.length).toFixed(1) }))
+      .sort((x, y) => y.count - x.count).slice(0, 40);
+    return { period: days ? days + ' дн.' : 'всё время', tags: rows };
+  }
+  if(name === 'emotion_stats'){
+    const days = a.days ? Math.min(Math.max(a.days, 1), 365) : null;
+    const from = days ? Date.now() - days * 864e5 : 0;
+    const m = {};
+    entries.filter(e => !days || new Date(e.when).getTime() >= from).forEach(e => (e.emo || []).forEach(x => { (m[x] = m[x] || []).push(e.score); }));
+    const rows = Object.entries(m).map(([emo, sc]) => ({ emo, count:sc.length, avg_score:+(sc.reduce((x, y) => x + y, 0) / sc.length).toFixed(1) }))
+      .sort((x, y) => y.count - x.count).slice(0, 20);
+    return { period: days ? days + ' дн.' : 'всё время', emotions: rows };
+  }
+  if(name === 'missing_days'){
+    const n = Math.min(Math.max(a.days || 14, 1), 90);
+    const have = new Set(entries.map(e => localDay(e.when)));
+    const out = [];
+    for(let i = 0; i < n; i++){
+      const x = new Date(); x.setDate(x.getDate() - i);
+      const k = localDay(x.toISOString());
+      if(!have.has(k)) out.push(k);
+    }
+    return { days:n, without_entries:out, count:out.length, today_has_entry: have.has(localDay(new Date().toISOString())) };
+  }
+  if(name === 'list_photos'){
+    const from = isDay(a.from) ? a.from : '0000-00-00';
+    const to = isDay(a.to) ? a.to : '9999-99-99';
+    const lim = Math.min(Math.max(a.limit || 20, 1), 50);
+    const list = entries.filter(e => (e.photos || []).length && localDay(e.when) >= from && localDay(e.when) <= to)
+      .sort((x, y) => y.when.localeCompare(x.when));
+    return { total:list.length, results: list.slice(0, lim).map(e => ({ entry_id:e.id, when:e.when, score:e.score, photos:e.photos.length, preview:String(e.text).slice(0, 100) })) };
+  }
+  if(name === 'export_period'){
+    const from = String(a.from || '');
+    if(!isDay(from)) return { ok:false, reason:'from нужен в формате YYYY-MM-DD' };
+    const to = isDay(a.to) ? a.to : from;
+    const list = entries.filter(e => { const d = localDay(e.when); return d >= from && d <= to; }).sort((x, y) => x.when.localeCompare(y.when));
+    if(!list.length) return { ok:false, reason:'за этот период записей нет' };
+    const target = normFsName(a.name || ('записи/' + from + '_' + to + '.md'));
+    if(!target) return { ok:false, reason:'имя файла пустое или содержит запрещённые символы' };
+    if(fsFind(target)) return { ok:false, reason:'файл «' + target + '» уже есть, выбери другое имя' };
+    const body = list.map(e => '## ' + fmt(e.when) + ' · тяжесть ' + e.score + '/10'
+      + (e.tags && e.tags.length ? ' · ' + e.tags.map(t => '#' + t).join(' ') : '')
+      + (e.emo && e.emo.length ? ' · ' + e.emo.join(' ') : '')
+      + '\n\n' + e.text).join('\n\n---\n\n');
+    const wr = fsWrite(target, '# Записи ' + from + ' — ' + to + '\n\n' + body, false);
+    return wr.ok ? { ok:true, name:wr.name, entries:list.length, totalBytes:fsBytes() } : wr;
   }
   return { error: 'инструмент недоступен: ' + name };
 }
@@ -2958,6 +3177,43 @@ async function runAI(){
                 seg.status = 'done';
               }
             }
+          }
+          seg.result = result; paint(true);
+        } else if(c.name === 'tags_rename'){
+          const seg = { t:'tool', name:c.name, args:a, status:'wait', grp:turn.runId, anim:true };
+          turn.segs.push(seg); paint(true);
+          const from = String(a.from || '').trim().replace(/^#+/, '');
+          const to = String(a.to || '').trim().replace(/^#+/, '');
+          const n = entries.filter(e => (e.tags || []).includes(from)).length;
+          if(!from || !to || from === to){
+            result = { ok:false, reason:'нужны два разных тега' }; seg.status = 'rejected';
+          } else if(!n){
+            result = { ok:false, reason:'тега «' + from + '» нет ни в одной записи' }; seg.status = 'done';
+          } else {
+            const merging = entries.some(e => (e.tags || []).includes(to));
+            const ok = await confirmAsk('Переименовать тег?', '#' + from + ' → #' + to,
+              'Записей с тегом: ' + n + '.' + (merging ? ' Тег «' + to + '» уже есть, записи объединятся.' : ''), 'Переименовать');
+            if(ok){
+              entries = entries.map(e => {
+                if(!(e.tags || []).includes(from)) return e;
+                const tags = [...new Set((e.tags || []).map(t => t === from ? to : t))];
+                return { ...e, tags };
+              });
+              store.set(K.e, entries); renderList(); renderRetro();
+              result = { ok:true, changed:n, from, to }; seg.status = 'done';
+            } else { result = { ok:false, reason:'пользователь отклонил' }; seg.status = 'rejected'; }
+          }
+          seg.result = result; paint(true);
+        } else if(c.name === 'ask_choice'){
+          const seg = { t:'tool', name:c.name, args:a, status:'wait', grp:turn.runId, anim:true };
+          turn.segs.push(seg); paint(true);
+          const opts = (Array.isArray(a.options) ? a.options : []).map(x => String(x || '').trim()).filter(Boolean).slice(0, 4);
+          if(opts.length < 2){
+            result = { answered:false, reason:'нужно от 2 до 4 вариантов' }; seg.status = 'rejected';
+          } else {
+            const picked = await choiceAsk(String(a.question || 'Выбери вариант'), opts);
+            if(picked === null){ result = { answered:false, reason:'пользователь пропустил вопрос' }; seg.status = 'rejected'; }
+            else { result = { answered:true, choice:picked }; seg.status = 'done'; }
           }
           seg.result = result; paint(true);
         } else if(c.name === 'remember'){
@@ -3665,8 +3921,8 @@ async function applyBackup(d, mode, withKeys){
   const ents = mergeList(cur(K.e, []), d.entries, isEntry, e => e.id);
   store.set(K.e, ents);
   store.set(ARCH, mergeList(cur(ARCH, []), d.archive, a => a && typeof a.id === 'string' && Array.isArray(a.chat), a => a.id).slice(0, 30));
-  store.set(MEM_K, mergeList(cur(MEM_K, []), d.memories, isMem, m => m.id));
-  store.set(FS_K, mergeList(cur(FS_K, []), d.aiFiles, isFsFile, f => f.name));
+  const memList = mergeList(replace ? [] : memNow(), d.memories, isMem, m => m.id); store.set(MEM_K, memList);
+  store.set(FS_K, mergeList(cur(FS_K, []), d.aiFiles, isFsFile, f => f.name)); writeMemFileDirect(memList);
   store.set(REV_K, mergeList(cur(REV_K, []), d.reviews, isReview, r => r.id));
   store.set(CUSTOM_K, mergeList(cur(CUSTOM_K, []), d.customs, c => c && c.id && c.base, c => c.id));
   store.set(PEOPLE_K, mergeList(cur(PEOPLE_K, []), d.people, p => p && typeof p.name === 'string' && p.name.trim(), p => p.name));
@@ -4700,6 +4956,7 @@ $('rWipe').onclick = () => {
 };
 
 /* ===== Старт ===== */
+syncMemFile();
 document.documentElement.dataset.theme = lightTheme ? 'light' : 'dark';
 applyAccent(accentNow()); paintThemeStatus();
 // неизвестный (удалённый свой) или безключевой активный провайдер — переключаемся на первый готовый,
