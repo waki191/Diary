@@ -3563,12 +3563,39 @@ function setTheme(light){
 }
 
 /* ===== Бэкап ===== */
-function exportData(withKeys){
-  return { app:'mdiary', version:11, exportedAt:new Date().toISOString(), entries, chat, summary, stats, selected:[...selected], archive,
-           about: store.get('mdiary.about',''), people, name: store.get(K.name,''), systemPrompt, temperature, memories, aiFiles, reviews, reminder: reminderCfg, customs,
-           profEmo: store.get('mdiary.profEmo', []),
-           settings: { active, chosen, ctx: ctxmap, ttsMode: store.get('mdiary.ttsMode', 'ai'), ttsVoice: store.get('mdiary.ttsVoice', 'nova'), proxy: store.get('mdiary.proxy', '') },
-           ...(withKeys ? { keys } : {}) };
+// В файл уходит всё: записи и фото, чат, архив, память и файлы ИИ, люди, профиль и смайлы,
+// настройки (голос, тема, акцент, провайдеры, прокси, напоминание). Не уходят только кэши и логи.
+// API-ключи — отдельным тумблером.
+const BK_SKIP = new Set([K.e, K.c, K.sum, K.s, K.sel, K.keys, K.name, 'mdiary.about', 'mdiary.mem', 'mdiary.fs',
+  'mdiary.reviews', 'mdiary.archive', 'mdiary.custom', 'mdiary.rem', 'mdiary.people', 'mdiary.logs',
+  'mdiary.mlist', 'mdiary.pstats', 'mdiary.lastexport', 'mdiary.remDone']);
+function localSettings(){
+  const out = {};
+  try {
+    for(let i = 0; i < localStorage.length; i++){
+      const k = localStorage.key(i);
+      if(k && k.startsWith('mdiary.') && !BK_SKIP.has(k)) out[k] = localStorage.getItem(k);
+    }
+  } catch(e){}
+  return out;
+}
+function allPhotos(){
+  return photoStore('readonly').then(st => new Promise(res => {
+    const q = st.getAll();
+    q.onsuccess = () => res((q.result || []).map(p => ({ id: p.id, entryId: p.entryId, data: p.data })));
+    q.onerror = () => res([]);
+  })).catch(() => []);
+}
+async function exportData(withKeys){
+  return {
+    app:'mdiary', version:11, exportedAt:new Date().toISOString(),
+    entries, chat, summary, stats, selected:[...selected], archive,
+    name: store.get(K.name, ''), about: store.get('mdiary.about', ''), people,
+    memories, aiFiles, reviews, customs, reminder: reminderCfg,
+    photos: await allPhotos(),
+    settings: localSettings(),
+    ...(withKeys ? { keys } : {})
+  };
 }
 function downloadText(name, text, mime){
   try {
@@ -3578,8 +3605,8 @@ function downloadText(name, text, mime){
     setTimeout(() => URL.revokeObjectURL(url), 1000); return true;
   } catch(e){ logEvent('error','экспорт','Не удалось скачать файл: '+e.message); toast('Не получилось скачать файл'); return false; }
 }
-function quickExport(){
-  const data = exportData(false);
+async function quickExport(){
+  const data = await exportData(false);
   if(!downloadText('mdiary-backup-' + new Date().toISOString().slice(0,10) + '.json', JSON.stringify(data, null, 2))) return;
   store.set('mdiary.lastexport', new Date().toISOString());
   const d = new Date().toISOString();
@@ -3590,88 +3617,179 @@ function isEntry(e){
   return e && typeof e.id === 'string' && typeof e.when === 'string' && !isNaN(new Date(e.when))
     && typeof e.text === 'string' && Number.isInteger(e.score) && e.score >= 1 && e.score <= 10;
 }
+function parseBackup(text){
+  let d;
+  try { d = JSON.parse(text); } catch(e){ return null; }
+  return d && d.app === 'mdiary' && Array.isArray(d.entries) ? d : null;
+}
+// добавляет из incoming только то, чего нет в cur (по идентификатору); cur не меняется
+function mergeList(cur, incoming, valid, idOf){
+  const seen = new Set(cur.map(idOf));
+  const out = cur.slice();
+  (Array.isArray(incoming) ? incoming : []).forEach(x => {
+    if(!valid(x)) return;
+    const id = idOf(x);
+    if(seen.has(id)) return;
+    seen.add(id); out.push(x);
+  });
+  return out;
+}
+// старые версии файла (до v11) хранили часть настроек отдельными полями
+function legacySettings(d){
+  const s = {};
+  if(typeof d.systemPrompt === 'string' && d.systemPrompt) s[K.sys] = JSON.stringify(d.systemPrompt);
+  if(typeof d.temperature === 'number') s[K.temp] = JSON.stringify(d.temperature);
+  return s;
+}
+function backupContents(d){
+  const cnt = a => Array.isArray(a) ? a.length : 0;
+  const rows = [
+    ['Записи', cnt(d.entries)],
+    ['Фото', cnt(d.photos)],
+    ['Чаты в архиве', cnt(d.archive)],
+    ['Сообщений в чате', cnt(d.chat)],
+    ['Факты ИИ', cnt(d.memories)],
+    ['Файлы Папки ИИ', cnt(d.aiFiles)],
+    ['Обзоры', cnt(d.reviews)],
+    ['Люди и контекст', cnt(d.people)],
+    ['Свои провайдеры', cnt(d.customs)],
+    ['Настройки', d.settings && typeof d.settings === 'object' ? Object.keys(d.settings).length : 0]
+  ];
+  return rows.filter(([, n]) => n > 0).map(([l, n]) => l + ': ' + n);
+}
+async function applyBackup(d, mode, withKeys){
+  const replace = mode === 'replace';
+  const cur = (k, fb) => replace ? fb : store.get(k, fb);
+
+  // данные: при «Добавить» только новое, при «Заменить» ровно то, что в файле
+  const ents = mergeList(cur(K.e, []), d.entries, isEntry, e => e.id);
+  store.set(K.e, ents);
+  store.set(ARCH, mergeList(cur(ARCH, []), d.archive, a => a && typeof a.id === 'string' && Array.isArray(a.chat), a => a.id).slice(0, 30));
+  store.set(MEM_K, mergeList(cur(MEM_K, []), d.memories, isMem, m => m.id));
+  store.set(FS_K, mergeList(cur(FS_K, []), d.aiFiles, isFsFile, f => f.name));
+  store.set(REV_K, mergeList(cur(REV_K, []), d.reviews, isReview, r => r.id));
+  store.set(CUSTOM_K, mergeList(cur(CUSTOM_K, []), d.customs, c => c && c.id && c.base, c => c.id));
+  store.set(PEOPLE_K, mergeList(cur(PEOPLE_K, []), d.people, p => p && typeof p.name === 'string' && p.name.trim(), p => p.name));
+
+  if(replace){
+    store.set(K.c, Array.isArray(d.chat) ? d.chat : []);
+    store.set(K.sum, typeof d.summary === 'string' ? d.summary : '');
+    store.set(K.s, d.stats && typeof d.stats === 'object' ? d.stats : { ai:0 });
+    store.set(K.sel, Array.isArray(d.selected) ? d.selected
+      : ents.slice().sort((a, b) => b.when.localeCompare(a.when)).slice(0, 5).map(e => e.id));
+    store.set(K.name, typeof d.name === 'string' ? d.name : '');
+    store.set('mdiary.about', typeof d.about === 'string' ? d.about : '');
+  } else {
+    if(!store.get(K.name, '') && d.name) store.set(K.name, d.name);
+    if(!store.get('mdiary.about', '') && d.about) store.set('mdiary.about', d.about);
+  }
+  if(d.reminder && typeof d.reminder === 'object' && (replace || store.get('mdiary.rem', null) === null)){
+    store.set('mdiary.rem', { on: !!d.reminder.on, time: /^\d{2}:\d{2}$/.test(d.reminder.time || '') ? d.reminder.time : '21:00' });
+  }
+
+  // настройки: при «Заменить» — как в файле; при «Добавить» — только там, где пусто
+  const incoming = d.settings && typeof d.settings === 'object' ? d.settings : legacySettings(d);
+  const valid = Object.entries(incoming).filter(([k, v]) => k.startsWith('mdiary.') && !BK_SKIP.has(k) && typeof v === 'string');
+  if(replace){
+    const names = new Set(valid.map(([k]) => k));
+    Object.keys(localSettings()).forEach(k => { if(!names.has(k)) localStorage.removeItem(k); });
+    valid.forEach(([k, v]) => localStorage.setItem(k, v));
+  } else {
+    valid.forEach(([k, v]) => { if(localStorage.getItem(k) === null) localStorage.setItem(k, v); });
+  }
+
+  // ключи: только если включён тумблер
+  if(withKeys && d.keys && typeof d.keys === 'object'){
+    if(replace) store.set(K.keys, d.keys);
+    else {
+      const out = { ...store.get(K.keys, {}) };
+      Object.entries(d.keys).forEach(([p, v]) => { if(!String(out[p] || '').trim() && String(v || '').trim()) out[p] = v; });
+      store.set(K.keys, out);
+    }
+  }
+
+  // фото: в IndexedDB
+  if(Array.isArray(d.photos)){
+    if(replace) await photoDelAll();
+    const have = replace ? new Set() : new Set((await allPhotos()).map(p => p.id));
+    for(const p of d.photos){
+      if(!p || typeof p.id !== 'string' || typeof p.data !== 'string' || have.has(p.id)) continue;
+      await photoPut({ id: p.id, entryId: p.entryId, data: p.data });
+      have.add(p.id);
+    }
+  }
+
+  logEvent('info','импорт', replace ? 'Данные заменены из файла' : 'Импорт из файла', { entries: ents.length, photos: cnt(d.photos), mode });
+  toast(replace ? 'Данные восстановлены, перезагружаю…' : 'Импорт готов, перезагружаю…');
+  setTimeout(() => location.reload(), 700);
+}
+function cnt(a){ return Array.isArray(a) ? a.length : 0; }
+function openImport(d){
+  const keyList = d.keys && typeof d.keys === 'object' ? Object.entries(d.keys).filter(([, v]) => String(v || '').trim()) : [];
+  const cl = sheet('Импорт из файла', sh => {
+    const head = document.createElement('div'); head.className = 'hint'; head.style.marginTop = '0'; head.textContent = 'В файле:';
+    sh.appendChild(head);
+    const lines = backupContents(d);
+    if(!lines.length){ const r = document.createElement('div'); r.className = 'hint'; r.textContent = 'Пусто'; sh.appendChild(r); }
+    lines.forEach(line => { const r = document.createElement('div'); r.className = 'hint'; r.style.marginTop = '2px'; r.textContent = line; sh.appendChild(r); });
+    let keysCb = null;
+    if(keyList.length){
+      const kw = document.createElement('label'); kw.className = 'mtoggle'; kw.style.cursor = 'pointer'; kw.style.marginTop = '14px';
+      keysCb = document.createElement('input'); keysCb.type = 'checkbox'; keysCb.checked = false; keysCb.style.cssText = 'width:auto;margin-right:10px';
+      kw.append(keysCb, document.createTextNode('Восстановить API-ключи из файла (' + keyList.length + ')'));
+      sh.appendChild(kw);
+    }
+    const how = document.createElement('div'); how.className = 'hint'; how.style.marginTop = '12px';
+    how.textContent = '«Добавить» дополняет дневник: новые записи, фото и прочее добавляются, текущие данные не меняются, настройки заполняют только пустые. «Заменить всё» перезаписывает данные и настройки из файла.';
+    sh.appendChild(how);
+    const row = document.createElement('div'); row.className = 'btnrow';
+    const no = document.createElement('button'); no.className = 'btn ghost'; no.textContent = 'Отмена';
+    const add = document.createElement('button'); add.className = 'btn ghost'; add.textContent = 'Добавить';
+    const rep = document.createElement('button'); rep.className = 'btn'; rep.style.background = 'var(--danger)'; rep.textContent = 'Заменить всё';
+    no.onclick = () => cl();
+    const run = async mode => {
+      if(mode === 'replace' && !window.confirm('Заменить все данные дневника содержимым файла? Текущие данные будут потеряны.')) return;
+      add.disabled = rep.disabled = true;
+      try { await applyBackup(d, mode, !!(keysCb && keysCb.checked)); }
+      catch(err){
+        logEvent('error','импорт','Импорт не удался: ' + err.message);
+        toast('Не получилось импортировать');
+        add.disabled = rep.disabled = false;
+      }
+    };
+    add.onclick = () => run('merge');
+    rep.onclick = () => run('replace');
+    row.append(no, add, rep); sh.appendChild(row);
+  });
+}
 function importData(file){
   const reader = new FileReader();
   reader.onload = () => {
-    let data;
-    try { data = JSON.parse(reader.result); }
-    catch(err){ toast('Файл не читается'); return; }
-    if(!data || data.app !== 'mdiary' || !Array.isArray(data.entries)){ toast('Это не копия дневника'); return; }
-    const have = new Set(entries.map(e => e.id));
-    const fresh = data.entries.filter(e => isEntry(e) && !have.has(e.id));
-    const haveArch = new Set(archive.map(a => a.id));
-    const freshArch = Array.isArray(data.archive)
-      ? data.archive.filter(a => a && typeof a.id === 'string' && Array.isArray(a.chat) && !haveArch.has(a.id)) : [];
-    const haveMem = new Set(memories.map(m => m.id));
-    const freshMem = Array.isArray(data.memories) ? data.memories.filter(m => isMem(m) && !haveMem.has(m.id)) : [];
-    const haveFiles = new Set(aiFiles.map(f => f.name));
-    const freshFiles = Array.isArray(data.aiFiles) ? data.aiFiles.filter(f => isFsFile(f) && !haveFiles.has(f.name)) : [];
-    const freshPeople = Array.isArray(data.people) ? data.people.filter(p => p && p.name && !people.some(x => x.name === p.name)) : [];
-    const haveRev = new Set(reviews.map(r => r.id));
-    const freshRev = Array.isArray(data.reviews) ? data.reviews.filter(r => isReview(r) && !haveRev.has(r.id)) : [];
-    const cl = sheet('Импорт из файла', sh => {
-      const info = document.createElement('div'); info.className = 'sh-text';
-      const nothingNew = !fresh.length && !freshArch.length && !freshPeople.length;
-      info.textContent = nothingNew
-        ? 'В файле ' + data.entries.length + ' ' + plural(data.entries.length, ['запись','записи','записей']) + ', и все они уже есть в дневнике. Ничего не потеряно, импортировать нечего.'
-        : 'Новых записей: ' + fresh.length + ' из ' + data.entries.length + ' в файле.' +
-          (freshArch.length ? '\\nЧатов в архиве: ' + freshArch.length + '.' : '') +
-          '\\nСовпадающие записи пропускаются, текущие не меняются.';
-      sh.appendChild(info);
-      const keyList = data.keys && typeof data.keys === 'object' ? Object.entries(data.keys).filter(([, v]) => String(v || '').trim()) : [];
-      const hasKeys = keyList.length > 0;
-      let keysCb = null;
-      if(hasKeys){
-        const kw = document.createElement('label'); kw.className = 'mtoggle'; kw.style.cursor = 'pointer'; kw.style.marginTop = '12px';
-        keysCb = document.createElement('input'); keysCb.type = 'checkbox'; keysCb.checked = true; keysCb.style.cssText = 'width:auto;margin-right:10px';
-        kw.append(keysCb, document.createTextNode('Восстановить API-ключи из файла (' + keyList.length + ')'));
-        sh.appendChild(kw);
-      }
-      const row = document.createElement('div'); row.className = 'btnrow';
-      const no = document.createElement('button'); no.className = 'btn ghost'; no.textContent = 'Отмена';
-      const yes = document.createElement('button'); yes.className = 'btn'; yes.textContent = 'Импортировать';
-      yes.disabled = !fresh.length && !freshArch.length && !freshPeople.length && !hasKeys;
-      no.onclick = () => cl();
-      yes.onclick = () => {
-        entries = entries.concat(fresh); store.set(K.e, entries);
-        if(freshArch.length){ archive = archive.concat(freshArch).slice(0, 30); store.set(ARCH, archive); }
-        if(freshMem.length){ memories = memories.concat(freshMem); saveMemories(); }
-        if(freshFiles.length){ aiFiles = aiFiles.concat(freshFiles); saveFs(); }
-        if(freshRev.length){ reviews = reviews.concat(freshRev); saveReviews(); }
-        if(!store.get('mdiary.about', '') && data.about) store.set('mdiary.about', data.about);
-        if(!store.get(K.name, '') && data.name) store.set(K.name, data.name);
-        if(freshPeople.length){ people = people.concat(freshPeople); savePeople(); renderPeople(); }
-        if(!(store.get('mdiary.profEmo', []) || []).length && Array.isArray(data.profEmo) && data.profEmo.length){ profEmo = data.profEmo.slice(0, 5); store.set('mdiary.profEmo', profEmo); renderHeroBg(); }
-        selected = new Set(newestIds(5)); persistSel();
-        if(keysCb && keysCb.checked){
-          keys = data.keys; store.set(K.keys, keys);
-          ORDER.forEach(p => { if(PROVIDERS[p].key && keyOf(p)) refreshModels(p); });
-        }
-        cl(); renderProfile(); renderList(); renderChips(); renderRetro();
-        toast('Импортировано записей: ' + fresh.length + (freshMem.length ? ', фактов: ' + freshMem.length : '') + (keysCb && keysCb.checked ? ', ключи восстановлены' : ''));
-        logEvent('info','импорт','Импорт из файла',{entries:fresh.length, archives:freshArch.length});
-      };
-      row.append(no, yes); sh.appendChild(row);
-    });
+    const d = parseBackup(reader.result);
+    if(!d){ toast('Это не копия дневника или файл повреждён'); return; }
+    openImport(d);
   };
   reader.readAsText(file);
 }
 function openBackup(){
-  const close = sheet('Экспорт и восстановление', sh => {
+  sheet('Экспорт и восстановление', sh => {
     const info = document.createElement('div'); info.className = 'hint'; info.style.marginTop = '0'; info.style.marginBottom = '12px';
     info.textContent = 'Данные хранятся только в этом браузере. Сделай бэкап — потерять его очень легко.';
     sh.appendChild(info);
     section('Экспорт', sh);
+    const note = document.createElement('div'); note.className = 'hint'; note.style.marginTop = '0'; note.style.marginBottom = '10px';
+    note.textContent = 'В файл попадает всё: записи и фото, чат, память и файлы ИИ, люди, профиль и смайлы, настройки (голос, тема, провайдеры, прокси). Ключи — только с тумблером.';
+    sh.appendChild(note);
     const cbWrap = document.createElement('label'); cbWrap.className = 'mtoggle'; cbWrap.style.cursor = 'pointer';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.cssText = 'width:auto;margin-right:10px';
     cbWrap.append(cb, document.createTextNode('Включить API-ключи в файл')); sh.appendChild(cbWrap);
     const row1 = document.createElement('div'); row1.className = 'btnrow';
     const dj = document.createElement('button'); dj.className = 'btn'; dj.textContent = 'Скачать JSON';
-    dj.onclick = () => {
-      const data = exportData(cb.checked);
+    dj.onclick = async () => {
+      const data = await exportData(cb.checked);
       if(downloadText('mdiary-backup-' + new Date().toISOString().slice(0,10) + '.json', JSON.stringify(data, null, 2))){
         store.set('mdiary.lastexport', new Date().toISOString()); toast('Бэкап скачан');
-        logEvent('info','экспорт','Бэкап скачан',{entries:entries.length, chat:chat.length, keys:!!cb.checked});
+        logEvent('info','экспорт','Бэкап скачан',{entries:entries.length, chat:chat.length, photos:data.photos.length, keys:!!cb.checked});
         $('backupStatus').textContent = entries.length + ' записей · бэкап ' + fmtDay(new Date().toISOString());
       }
     };
@@ -3685,7 +3803,7 @@ function openBackup(){
     row1.append(dj, md); sh.appendChild(row1);
     const cp = document.createElement('button'); cp.className = 'btn ghost wide'; cp.textContent = 'Скопировать JSON';
     cp.onclick = async () => {
-      const text = JSON.stringify(exportData(cb.checked), null, 2);
+      const text = JSON.stringify(await exportData(cb.checked), null, 2);
       try { await navigator.clipboard.writeText(text); toast('Скопировано'); }
       catch(e){ showCopyFallback(text); }
     };
@@ -3695,58 +3813,17 @@ function openBackup(){
     const pick = document.createElement('button'); pick.className = 'btn ghost wide'; pick.textContent = 'Выбрать файл бэкапа';
     pick.onclick = () => $('importFile').click();
     sh.appendChild(pick);
-    const parse = () => {
-      const raw = ta.value.trim();
-      if(!raw){ toast('Сначала вставь содержимое файла или выбери файл'); return null; }
-      let d;
-      try { d = JSON.parse(raw); }
-      catch(e){ toast('Это не похоже на файл бэкапа: вставь файл целиком'); return null; }
-      if(!d || d.app !== 'mdiary' || !Array.isArray(d.entries)){ toast('Это не копия дневника'); return null; }
-      return d;
-    };
-    const row2 = document.createElement('div'); row2.className = 'btnrow';
-    const imp = document.createElement('button'); imp.className = 'btn ghost'; imp.textContent = 'Добавить записи';
+    const imp = document.createElement('button'); imp.className = 'btn wide'; imp.style.marginTop = '8px'; imp.textContent = 'Импортировать текст';
     imp.onclick = () => {
-      const d = parse(); if(!d) return;
-      const ids = new Set(entries.map(e => e.id)); let added = 0;
-      d.entries.forEach(e => { if(!ids.has(e.id)){ entries.push(e); ids.add(e.id); added++; } });
-      store.set(K.e, entries); close(); renderList(); renderProfile(); renderRetro();
-      toast('Добавлено записей: ' + added); logEvent('info','импорт','Записи добавлены',{added});
+      const raw = ta.value.trim();
+      if(!raw){ toast('Сначала вставь содержимое файла или выбери файл'); return; }
+      const d = parseBackup(raw);
+      if(!d){ toast('Это не копия дневника: вставь файл целиком'); return; }
+      openImport(d);
     };
-    const rep = document.createElement('button'); rep.className = 'btn ghost'; rep.style.color = 'var(--danger)'; rep.textContent = 'Заменить всё';
-    rep.onclick = () => {
-      const d = parse(); if(!d) return;
-      entries = d.entries; chat = Array.isArray(d.chat) ? d.chat : []; summary = d.summary || '';
-      stats = d.stats || { ai:0 }; selected = new Set(Array.isArray(d.selected) ? d.selected : newestIds(5));
-      archive = Array.isArray(d.archive) ? d.archive : [];
-      if(Array.isArray(d.memories)){ memories = d.memories.filter(isMem); saveMemories(); }
-      if(Array.isArray(d.aiFiles)){ aiFiles = d.aiFiles.filter(isFsFile); saveFs(); }
-      if(Array.isArray(d.reviews)){ reviews = d.reviews.filter(isReview); saveReviews(); }
-      if(d.reminder && typeof d.reminder === 'object'){ reminderCfg = { on: !!d.reminder.on, time: /^\d{2}:\d{2}$/.test(d.reminder.time || '') ? d.reminder.time : '21:00' }; saveReminder(); }
-      if(Array.isArray(d.customs)){ customs = d.customs.filter(c => c && c.id && c.base); saveCustoms(); ORDER.filter(p => p.startsWith('c_') && !customs.some(c => c.id === p)).forEach(p => { delete PROVIDERS[p]; const oi = ORDER.indexOf(p); if(oi >= 0) ORDER.splice(oi, 1); }); applyCustoms(); }
-      if(d.about !== undefined){ store.set('mdiary.about', d.about); $('aboutIn').value = d.about; }
-      if(Array.isArray(d.people)){ people = d.people; savePeople(); renderPeople(); }
-      if(d.name !== undefined) store.set(K.name, d.name);
-      if(d.keys && typeof d.keys === 'object'){ keys = d.keys; store.set(K.keys, keys); }
-      if(d.systemPrompt){ systemPrompt = d.systemPrompt; store.set(K.sys, systemPrompt); }
-      if(d.temperature !== undefined){ temperature = d.temperature; store.set(K.temp, temperature); }
-      if(Array.isArray(d.profEmo)){ profEmo = d.profEmo.slice(0, 5); store.set('mdiary.profEmo', profEmo); renderHeroBg(); }
-      if(d.settings && typeof d.settings === 'object'){
-        const st = d.settings;
-        if(st.active && st.active.provider){ active = st.active; store.set(K.active, active); }
-        if(st.chosen && typeof st.chosen === 'object'){ chosen = st.chosen; store.set(K.chosen, chosen); }
-        if(st.ctx && typeof st.ctx === 'object'){ ctxmap = st.ctx; store.set(K.ctx, ctxmap); }
-        if(st.ttsMode) store.set('mdiary.ttsMode', st.ttsMode);
-        if(st.ttsVoice) store.set('mdiary.ttsVoice', st.ttsVoice);
-        if(typeof st.proxy === 'string') store.set('mdiary.proxy', st.proxy);
-      }
-      store.set(K.e, entries); persistChat(); persistSel(); store.set(ARCH, archive);
-      close(); renderChat(); renderList(); renderProfile(); renderRetro(); updateCtx();
-      toast('Бэкап восстановлен'); logEvent('info','импорт','Данные полностью заменены',{entries:entries.length,chat:chat.length});
-    };
-    row2.append(imp, rep); sh.appendChild(row2);
+    sh.appendChild(imp);
     const hint = document.createElement('div'); hint.className = 'hint';
-    hint.textContent = '«Добавить записи» не трогает чат и настройки. «Заменить всё» перезаписывает текущие данные, включая ключи, если они были в файле.'; sh.appendChild(hint);
+    hint.textContent = 'Перед импортом покажем, что есть в файле, и спросим, как его применить.'; sh.appendChild(hint);
   });
 }
 
