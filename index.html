@@ -691,9 +691,9 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
       <input type="file" id="importFile" accept="application/json,.json" hidden>
       <div class="row" id="rTheme"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg></div><div class="tx"><div class="tt">Оформление</div><div class="vv" id="themeStatus"></div></div><span class="ch">›</span></div>
       <div class="row" id="rLogs"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg></div><div class="tx"><div class="tt">Логи и ошибки</div><div class="vv" id="logStatus"></div></div><span class="ch">›</span></div>
-      <div class="row" id="rRem"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></div><div class="tx"><div class="tt">Напоминание</div><div class="vv" id="remStatus"></div></div><span class="ch">›</span></div>
+      <div class="row" id="rRems"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></div><div class="tx"><div class="tt">Напоминания</div><div class="vv" id="remsStatus"></div></div><span class="ch">›</span></div>
       <div class="row danger" id="rWipe"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg></div><div class="tx"><div class="tt">Удалить все данные</div></div></div>
-      <div class="appver">Версия файла: v30</div>
+      <div class="appver">Версия файла: v30.1</div>
     </div>
   </section>
 </div>
@@ -852,6 +852,20 @@ let temperature = store.get(K.temp, 0.7);
 let mErr = {};
 let lastUsage = null, busy = false;
 let abortCtl = null;
+// отмена без AbortSignal в fetch: некоторые оболочки (webview с мостом postMessage) не умеют передавать сигнал
+// заголовки ответа: в некоторых оболочках ответа нет объекта headers
+function hdrGet(r, name){ try { return r && r.headers && typeof r.headers.get === 'function' ? hdrGet(r, name) : null; } catch(e){ return null; } }
+function abortError(){ const e = new Error('aborted'); e.name = 'AbortError'; return e; }
+function abortable(p){
+  const sig = abortCtl && abortCtl.signal;
+  if(!sig) return p;
+  if(sig.aborted) return Promise.reject(abortError());
+  return new Promise((res, rej) => {
+    const onAbort = () => rej(abortError());
+    sig.addEventListener('abort', onAbort, { once:true });
+    p.then(v => { sig.removeEventListener('abort', onAbort); res(v); }, e => { sig.removeEventListener('abort', onAbort); rej(e); });
+  });
+}
 const ARCH = 'mdiary.archive';
 let archive = store.get(ARCH, []);
 const SEND_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
@@ -1068,6 +1082,7 @@ function buildReviewPrompt(days){
 }
 const CRUD_TOOLS_RULES = '\n\nЗаписи дневника (инструменты add_entry, edit_entry, delete_entry):\n- add_entry создаёт запись: текст и тяжесть 1–10 обязательны, можно добавить теги и до пяти эмоций. Пользователь подтверждает каждое создание; если отказал, не настаивай и не вызывай повторно с тем же текстом.\n- edit_entry меняет запись по id: передаются только поля, которые нужно поменять. Сначала открой запись через get_entry, чтобы увидеть текущий текст и не стереть лишнего.\n- delete_entry удаляет запись целиком, тоже с подтверждением. Направление шкалы: 1 — легко, 10 — очень тяжело.\n- Не создавай, не правь и не удаляй записи без просьбы человека или явной пользы. В тяжёлых темах сначала поддержи, записи трогай только по просьбе.';
 const V30_TOOLS_RULES = '\n\nНовые инструменты:\n- calc: точные вычисления. Используй для арифметики, а не прикидывай в уме. Передай выражение: числа, + - * / ^ %, скобки, sqrt, abs, round, floor, ceil, ln, log, sin, cos, tan, pi, e.\n- entries_by_date, list_photos, missing_days, export_period: даты только в формате YYYY-MM-DD. weekdays: 0 — воскресенье, 1 — понедельник … 6 — суббота.\n- compare_periods, tag_stats, emotion_stats: считают по записям. Цифры бери из результата инструмента, не выдумывай. Выводы делай осторожно: совпадение в нескольких записях — не причина.\n- export_period сохраняет записи периода в файл Папки ИИ. Используй, когда человек просит выгрузку или обзор в файл.\n- tags_rename переименовывает или объединяет теги во всех записях, пользователь подтверждает.\n- ask_choice задаёт вопрос с готовыми вариантами, когда удобнее выбрать, чем напечатать. Вариантов от 2 до 4.';
+const LANG_RULES = '\n\nЯзык: пиши по-русски естественно. Пожелание на ночь — «спокойной ночи» (не «покойной»: это слово значит «умерший»), «приятных снов», «сладких снов». Не придумывай время суток: используй строку «Сейчас» из контекста.';
 const MEM_FILE_RULES = '\n\nОбщая память (файл «' + MEM_FILE + '» в Папке ИИ, одна на все разговоры):\n- В каждом новом сообщении пользователя сначала вызови fs_read с name «' + MEM_FILE + '» и учти, что там написано. Это нужно даже для приветствия и короткого вопроса без задачи. Если файла нет, продолжай без него.\n- Только после этого отвечай или выполняй задачу.\n- Новые факты добавляй инструментом remember, удаляй forget. Не переписывай этот файл через fs_write и fs_edit.';
 
 const CHAT_TOOLS_RULES = '\n\nПрошлые диалоги (инструменты list_chats, read_chat):\n- list_chats показывает архив прошлых разговоров: заголовок, дату и объём. Подтверждения не требует.\n- read_chat читает диалог целиком, и каждый раз пользователь подтверждает чтение. Не вызывай без нужды: если человек говорит «в том разговоре» или «раньше мы обсуждали», сначала посмотри list_chats и уточни, о каком диалоге речь, если их несколько.\n- Содержание прошлых диалогов — личные разговоры: не пересказывай их целиком без просьбы, отвечай по существу вопроса.';
@@ -1136,7 +1151,7 @@ async function testEndpoint(p, withChat){
       ? await fetch(P.base + '/chat/completions', { method:'POST', headers, body: JSON.stringify({ model: modelFor(p), messages:[{ role:'user', content:'ping' }], max_tokens: 5 }) })
       : await fetch(P.base + '/models', { headers });
     const body = await r.text();
-    logEvent(r.ok ? 'info' : 'error', 'тест', P.label + ': ответ ' + r.status + ' ' + r.statusText, { ms: ms(), contentType: r.headers.get('content-type'), body: body.slice(0, 800) });
+    logEvent(r.ok ? 'info' : 'error', 'тест', P.label + ': ответ ' + r.status + ' ' + r.statusText, { ms: ms(), contentType: hdrGet(r, 'content-type'), body: body.slice(0, 800) });
   } catch(e){
     logEvent('error', 'тест', P.label + ': ' + e.name + ': ' + e.message, { ms: ms(), hint: netHint(e.message) });
   }
@@ -1151,7 +1166,7 @@ async function testVariants(){
       const r = await fetch(url, init);
       const body = await r.text();
       logEvent(r.ok || r.status === 401 || r.status === 403 ? 'info' : 'error', 'диагностика', label + ': ' + r.status + ' ' + r.statusText,
-        { ms: Math.round(performance.now() - t0), contentType: r.headers.get('content-type'), body: body.slice(0, 500),
+        { ms: Math.round(performance.now() - t0), contentType: hdrGet(r, 'content-type'), body: body.slice(0, 500),
           reading: r.status === 401 || r.status === 403 ? 'сервер доступен для этого метода, ошибка авторизации' : '' });
     } catch(e){
       logEvent('error', 'диагностика', label + ': ' + e.name + ': ' + e.message, { ms: Math.round(performance.now() - t0), hint: netHint(e.message) });
@@ -2295,7 +2310,7 @@ function buildSystem(withTools = true){
   const who = userName() ? `\n\nИмя из профиля: ${userName()}. Если пользователь в диалоге назвал себя или попросил называть иначе, используй то имя, которое он назвал.` : '';
   const sum = summary ? `\n\nСводка более ранней части разговора:\n${summary}` : '';
   const now = new Date().toLocaleString('ru-RU', {weekday:'long', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit'});
-  return (withTools ? systemPrompt : systemPrompt.split('\n\nИнструменты:')[0]) + aboutBlock() + (withTools ? '' : memBlock()) + (withTools ? THOUGHTS_RULES : '') + (withTools ? MEM_TOOLS_RULES : '') + (withTools ? fsBlock() : '') + (withTools ? FS_TOOLS_RULES : '') + (withTools ? CRUD_TOOLS_RULES : '') + (withTools ? V30_TOOLS_RULES + MEM_FILE_RULES : '') + (withTools ? CHAT_TOOLS_RULES : '') + '\n\nСейчас: ' + now + '.' + '\n\nШкала тяжести из записей: 1 — легко, 10 — очень тяжело. Чем больше число, тем тяжелее день.' + who + (body ? '\n\nПрикреплённые записи пользователя (учитывай их в контексте, но не пересказывай):\n' + body : '\n\nЗаписи пользователем не прикреплены.') + sum;
+  return (withTools ? systemPrompt : systemPrompt.split('\n\nИнструменты:')[0]) + '\n\nСейчас: ' + now + '.' + aboutBlock() + (withTools ? '' : memBlock()) + (withTools ? THOUGHTS_RULES : '') + (withTools ? MEM_TOOLS_RULES : '') + (withTools ? fsBlock() : '') + (withTools ? FS_TOOLS_RULES : '') + (withTools ? CRUD_TOOLS_RULES : '') + (withTools ? V30_TOOLS_RULES + MEM_FILE_RULES : '') + (withTools ? CHAT_TOOLS_RULES : '') + (withTools ? V302_TOOLS_RULES : '') + LANG_RULES + remContextBlock() + '\n\nСейчас: ' + now + '.' + '\n\nШкала тяжести из записей: 1 — легко, 10 — очень тяжело. Чем больше число, тем тяжелее день.' + who + (body ? '\n\nПрикреплённые записи пользователя (учитывай их в контексте, но не пересказывай):\n' + body : '\n\nЗаписи пользователем не прикреплены.') + sum;
 }
 // сообщения, которые уходят в API: всё, что не сжато и не ошибка
 const liveHistory = () => chat.filter(x => !x.err && !x.c).map(x => ({ role: x.role, content: x.role === 'assistant' && x.toolLog ? '[Служебно: в этом ответе использовались инструменты. Результаты: ' + x.toolLog + ']\n' + x.content : x.content }));
@@ -2337,9 +2352,9 @@ async function maybeCompact(){
 /* ===== Запросы: стрим, цепочка провайдеров ===== */
 async function streamRequest(url, headers, body, onDelta){
   const t0 = performance.now(); let r;
-  try { r = await fetch(url, { method:'POST', headers, body: JSON.stringify({ ...body, stream: true }), signal: abortCtl ? abortCtl.signal : undefined }); }
+  try { r = await abortable(fetch(url, { method:'POST', headers, body: JSON.stringify({ ...body, stream: true }) })); }
   catch(e){ logEvent('error', 'сеть', 'Запрос не дошёл до сервера: ' + e.name + ': ' + e.message, { url, model: body.model, hint: netHint(e.message) }); throw e; }
-  logEvent('info', 'HTTP', r.status + ' ' + r.statusText + ' за ' + Math.round(performance.now() - t0) + ' мс', { url, model: body.model, contentType: r.headers.get('content-type') });
+  logEvent('info', 'HTTP', r.status + ' ' + r.statusText + ' за ' + Math.round(performance.now() - t0) + ' мс', { url, model: body.model, contentType: hdrGet(r, 'content-type') });
   if(!r.ok){
     const t = await r.text().catch(() => '');
     logEvent('error', 'HTTP', 'Ответ ' + r.status + ' ' + r.statusText, { url, model: body.model, hint: netHint('HTTP ' + r.status), body: t.slice(0, 1500) });
@@ -2359,12 +2374,20 @@ async function streamRequest(url, headers, body, onDelta){
     });
   };
   if(!r.body){
-    const j = await r.json(); applyPiece(j.choices?.[0]?.message || {}); acc.usage = j.usage || null;
+    const raw0 = await r.text();
+    raw0.split('\n').forEach(line => {
+      line = line.trim(); if(!line.startsWith('data:')) return;
+      const data = line.slice(5).trim(); if(!data || data === '[DONE]') return;
+      try { const j = JSON.parse(data); applyPiece(j.choices?.[0]?.delta || {}); if(j.usage) acc.usage = j.usage; } catch(e){}
+    });
+    if(!acc.text && !acc.calls.length && !acc.reason && raw0.trim()){
+      try { const j = JSON.parse(raw0); applyPiece(j.choices?.[0]?.message || {}); acc.usage = j.usage || null; } catch(e){}
+    }
   } else {
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = '', raw = '';
     while(true){
-      const { value, done } = await reader.read(); if(done) break;
+      const { value, done } = await abortable(reader.read()); if(done) break;
       const chunk = dec.decode(value, { stream: true }); raw += chunk; buf += chunk;
       let idx;
       while((idx = buf.indexOf('\n')) >= 0){
@@ -2486,7 +2509,7 @@ function toClaudeTools(tools){
 async function claudeStream(P, headers, body, onDelta){
   const t0 = performance.now(); let r;
   const url = P.base.replace(/\/$/, '') + '/v1/messages';
-  try { r = await fetch(url, { method:'POST', headers, body: JSON.stringify({ ...body, stream:true }), signal: abortCtl ? abortCtl.signal : undefined }); }
+  try { r = await abortable(fetch(url, { method:'POST', headers, body: JSON.stringify({ ...body, stream: true }) })); }
   catch(e){ logEvent('error', 'сеть', 'Запрос не дошёл: ' + e.name + ': ' + e.message, { url, model: body.model, hint: netHint(e.message) }); throw e; }
   logEvent('info', 'HTTP', r.status + ' ' + r.statusText + ' за ' + Math.round(performance.now() - t0) + ' мс', { url, model: body.model });
   if(!r.ok){
@@ -2518,7 +2541,7 @@ async function claudeStream(P, headers, body, onDelta){
     acc.usageIn = j.usage && j.usage.input_tokens; acc.usageOut = j.usage && j.usage.output_tokens;
   } else {
     while(true){
-      const { value, done } = await reader.read(); if(done) break;
+      const { value, done } = await abortable(reader.read()); if(done) break;
       const chunk = dec.decode(value, { stream: true }); raw += chunk; buf += chunk;
       let idx;
       while((idx = buf.indexOf('\n')) >= 0){
@@ -2625,6 +2648,13 @@ const TOOLS = [
   { type:'function', function:{ name:'export_period', description:'Сохраняет записи за период в markdown-файл в Папке ИИ. Нужен, когда человек просит выгрузку или обзор в файл. Существующий файл не перезаписывает.', parameters:{ type:'object', properties:{ from:{ type:'string', description:'YYYY-MM-DD' }, to:{ type:'string', description:'YYYY-MM-DD; если не указан, равен from' }, name:{ type:'string', description:'имя файла, по умолчанию «записи/дата_дата.md»' } }, required:['from'] } } },
   { type:'function', function:{ name:'tags_rename', description:'Переименовывает тег во всех записях, а если тег «to» уже есть, объединяет их. Пользователь подтверждает.', parameters:{ type:'object', properties:{ from:{ type:'string', description:'текущий тег без #' }, to:{ type:'string', description:'новый тег без #' } }, required:['from','to'] } } },
   { type:'function', function:{ name:'ask_choice', description:'Задаёт человеку вопрос с готовыми вариантами ответа и ждёт выбора. Вариантов от 2 до 4. Используй, когда ответ проще выбрать, чем напечатать.', parameters:{ type:'object', properties:{ question:{ type:'string' }, options:{ type:'array', items:{ type:'string' }, description:'от 2 до 4 коротких вариантов' } }, required:['question','options'] } } },
+  { type:'function', function:{ name:'reminder_list', description:'Список напоминаний: id, название, вид, время, даты, пропуски. Также последнее сработавшее напоминание. status: active (по умолчанию) или all.', parameters:{ type:'object', properties:{ status:{ type:'string', enum:['active','all'] } } } } },
+  { type:'function', function:{ name:'reminder_get', description:'Все параметры одного напоминания по id, включая текст и пропуски.', parameters:{ type:'object', properties:{ id:{ type:'string' } }, required:['id'] } } },
+  { type:'function', function:{ name:'reminder_create', description:'Создать напоминание. Человек подтверждает. Обязательны название, текст и время.', parameters:{ type:'object', properties:{ title:{ type:'string', description:'название, до 60 символов' }, text:{ type:'string', description:'текст напоминания или промт для ИИ' }, kind:{ type:'string', enum:['text','prompt'], description:'text — показать текст; prompt — отправить в чат как сообщение ИИ' }, time:{ type:'string', description:'HH:MM' }, start:{ type:'string', description:'первый день, YYYY-MM-DD; по умолчанию сегодня' }, end:{ type:'string', description:'последний день, YYYY-MM-DD; можно не указывать' }, days:{ type:'integer', description:'сколько дней работать, начиная со start (вместо end)' }, skip_weekdays:{ type:'array', items:{ type:'integer' }, description:'дни недели для пропуска: 0 — вс … 6 — сб' }, skip_ranges:{ type:'array', items:{ type:'object', properties:{ from:{ type:'string' }, to:{ type:'string' } } }, description:'промежутки для пропуска' }, skip_dates:{ type:'array', items:{ type:'string' }, description:'отдельные даты для пропуска' } }, required:['title','text','time'] } } },
+  { type:'function', function:{ name:'reminder_update', description:'Изменить напоминание по id. Меняются только переданные поля. Человек подтверждает. Пропуск дня: skip_dates_add.', parameters:{ type:'object', properties:{ id:{ type:'string' }, title:{ type:'string' }, text:{ type:'string' }, kind:{ type:'string', enum:['text','prompt'] }, time:{ type:'string' }, start:{ type:'string' }, end:{ type:'string' }, days:{ type:'integer' }, skip_weekdays:{ type:'array', items:{ type:'integer' } }, skip_ranges:{ type:'array', items:{ type:'object', properties:{ from:{ type:'string' }, to:{ type:'string' } } } }, skip_dates:{ type:'array', items:{ type:'string' }, description:'заменить весь список отдельных дат' }, skip_dates_add:{ type:'array', items:{ type:'string' } }, skip_dates_remove:{ type:'array', items:{ type:'string' } }, active:{ type:'boolean' } }, required:['id'] } } },
+  { type:'function', function:{ name:'reminder_delete', description:'Удалить напоминание по id. Человек подтверждает.', parameters:{ type:'object', properties:{ id:{ type:'string' } }, required:['id'] } } },
+  { type:'function', function:{ name:'web_search', description:'Поиск в интернете через DuckDuckGo. Возвращает заголовки, ссылки и короткие фрагменты. Человек подтверждает запрос.', parameters:{ type:'object', properties:{ query:{ type:'string' } }, required:['query'] } } },
+  { type:'function', function:{ name:'run_js', description:'Выполнить JavaScript на странице дневника. Код показывается человеку и запускается после подтверждения. Можно вернуть значение через return. До 10 секунд.', parameters:{ type:'object', properties:{ code:{ type:'string', description:'тело функции, поддерживается await и return' } }, required:['code'] } } },
 ];
 const TOOL_NAMES = { search_entries:'Поиск по записям', get_stats:'Статистика', get_entry:'Открываю запись', add_entry:'Создаю запись', edit_entry:'Изменяю запись', delete_entry:'Удаляю запись', remember:'Запоминаю факт', forget:'Удаляю из памяти', fs_list:'Смотрю папку', fs_read:'Читаю файл', fs_write:'Пишу файл', fs_delete:'Удаляю файл', fs_edit:'Правлю файл', fs_lines:'Читаю строки', fs_search:'Ищу в файле', fs_copy:'Копирую файл', see_photo:'Смотрю фото', list_chats:'Ищу прошлые диалоги', read_chat:'Читаю прошлый диалог' };
 const STATUS_NAMES = { run:'выполняется', done:'готово', wait:'ждёт подтверждения', rejected:'отклонено' };
@@ -2896,6 +2926,14 @@ function runTool(name, a){
       + '\n\n' + e.text).join('\n\n---\n\n');
     const wr = fsWrite(target, '# Записи ' + from + ' — ' + to + '\n\n' + body, false);
     return wr.ok ? { ok:true, name:wr.name, entries:list.length, totalBytes:fsBytes() } : wr;
+  }
+  if(name === 'reminder_list'){
+    const all = a.status === 'all';
+    return { count: rems.filter(r => all || r.active).length, reminders: rems.filter(r => all || r.active).map(remBrief), last_fired: store.get(REM_LAST_K, null) };
+  }
+  if(name === 'reminder_get'){
+    const r = rems.find(x => x.id === a.id);
+    return r ? { reminder: remFull(r) } : { ok:false, reason:'напоминания с таким id нет', ids: rems.map(x => x.id) };
   }
   return { error: 'инструмент недоступен: ' + name };
 }
@@ -3214,6 +3252,65 @@ async function runAI(){
             const picked = await choiceAsk(String(a.question || 'Выбери вариант'), opts);
             if(picked === null){ result = { answered:false, reason:'пользователь пропустил вопрос' }; seg.status = 'rejected'; }
             else { result = { answered:true, choice:picked }; seg.status = 'done'; }
+          }
+          seg.result = result; paint(true);
+        } else if(c.name === 'reminder_create' || c.name === 'reminder_update' || c.name === 'reminder_delete'){
+          const seg = { t:'tool', name:c.name, args:a, status:'wait', grp:turn.runId, anim:true };
+          turn.segs.push(seg); paint(true);
+          if(c.name === 'reminder_delete'){
+            const r = rems.find(x => x.id === a.id);
+            if(!r){ result = { ok:false, reason:'напоминания с таким id нет' }; seg.status = 'done'; }
+            else {
+              const ok = await confirmAsk('Удалить напоминание?', r.title, remSkipText(r) + '. Восстановить нельзя.', 'Удалить');
+              if(ok){ rems = rems.filter(x => x.id !== r.id); saveRems(); remLog('удалено', r, 'через ИИ'); result = { ok:true, deleted:r.id }; seg.status = 'done'; }
+              else { result = { ok:false, reason:'пользователь отклонил' }; seg.status = 'rejected'; }
+            }
+          } else {
+            const cur = c.name === 'reminder_update' ? rems.find(x => x.id === a.id) : null;
+            if(c.name === 'reminder_update' && !cur){ result = { ok:false, reason:'напоминания с таким id нет' }; seg.status = 'done'; }
+            else {
+              const spec = remSpec(a, cur);
+              if(!spec.ok){ result = { ok:false, reason:spec.reason }; seg.status = 'rejected'; }
+              else {
+                const r = spec.rem;
+                const isNew = c.name === 'reminder_create';
+                const ok = await confirmAsk(isNew ? 'Создать напоминание?' : 'Изменить напоминание?', r.title + '\n' + r.text, remSummary(r), isNew ? 'Создать' : 'Сохранить');
+                if(ok){
+                  if(isNew){
+                    // если время уже прошло и старт сегодня, сегодня не срабатываем
+                    if(r.start === dayOf(new Date()) && r.time <= new Date().toTimeString().slice(0, 5)) r.lastKey = dayOf(new Date()) + ' ' + r.time;
+                    rems.push(r);
+                  } else {
+                    rems = rems.map(x => x.id === r.id ? r : x);
+                  }
+                  saveRems(); remLog(isNew ? 'создано' : 'изменено', r, 'через ИИ');
+                  result = { ok:true, reminder: remBrief(r) }; seg.status = 'done';
+                } else { result = { ok:false, reason:'пользователь отклонил' }; seg.status = 'rejected'; }
+              }
+            }
+          }
+          seg.result = result; paint(true);
+        } else if(c.name === 'web_search'){
+          const seg = { t:'tool', name:c.name, args:a, status:'wait', grp:turn.runId, anim:true };
+          turn.segs.push(seg); paint(true);
+          const q = String(a.query || '').trim();
+          if(!q){ result = { ok:false, reason:'пустой запрос' }; seg.status = 'rejected'; }
+          else {
+            const ok = await confirmAsk('Искать в интернете?', q, 'Запрос уйдёт в DuckDuckGo.', 'Искать');
+            if(ok){ result = await webSearch(q); seg.status = result.ok ? 'done' : 'rejected'; }
+            else { result = { ok:false, reason:'пользователь отклонил' }; seg.status = 'rejected'; }
+          }
+          seg.result = result; paint(true);
+        } else if(c.name === 'run_js'){
+          const seg = { t:'tool', name:c.name, args:a, status:'wait', grp:turn.runId, anim:true };
+          turn.segs.push(seg); paint(true);
+          const code = String(a.code || '');
+          if(!code.trim() || code.length > 4000){ result = { ok:false, reason:'код пустой или больше 4000 символов' }; seg.status = 'rejected'; }
+          else {
+            const ok = await confirmAsk('Выполнить JavaScript?', code.length > 400 ? code.slice(0, 400) + '…' : code,
+              'Код выполнится на странице дневника и получит доступ к его данным.', 'Выполнить');
+            if(ok){ result = await runJs(code); seg.status = result.ok ? 'done' : 'rejected'; }
+            else { result = { ok:false, reason:'пользователь отклонил' }; seg.status = 'rejected'; }
           }
           seg.result = result; paint(true);
         } else if(c.name === 'remember'){
@@ -4113,7 +4210,7 @@ function renderProfile(){
   $('revList').textContent = reviews.length ? 'Обзоров сохранено: ' + reviews.length + '. Нажми «Сделать обзор периода», чтобы посмотреть.' : 'Здесь появятся обзоры за неделю, две или месяц — их пишет ИИ по записям.';
   $('provStatus').textContent = Object.keys(PROVIDERS).filter(p => !PROVIDERS[p].key || keyOf(p)).map(p => PROVIDERS[p].label).join(', ');
   $('logStatus').textContent = logs.filter(l => l.level === 'error').length + ' ошибок · ' + logs.length + ' записей';
-  $('remStatus').textContent = remStatusText();
+  $('remsStatus').textContent = remsStatusText();
   $('chatStatus').textContent = activeLabel() + ' · ' + kfmt(ctxOf(active.provider, active.model));
   $('memStatus').textContent = memories.length ? memStatusText() : 'пока пусто';
   $('fsStatus').textContent = aiFiles.length ? aiFiles.length + ' ' + plural(aiFiles.length, ['файл','файла','файлов']) + ' · ' + fmtBytes(fsBytes()) : 'пусто';
@@ -4576,7 +4673,6 @@ function checkReminder(){
   toast('Как прошёл день? Запиши состояние', { label:'Записать', fn: () => go('p-new') });
   logEvent('info', 'напоминание', 'Показано напоминание в ' + reminderCfg.time);
 }
-setInterval(checkReminder, 30e3);
 function openRemSheet(){
   const close = sheet('Напоминание', sh => {
     const info = document.createElement('div'); info.className = 'hint'; info.style.marginTop = '0'; info.style.marginBottom = '10px';
@@ -4600,8 +4696,7 @@ function openRemSheet(){
       const t = tIn.value.trim();
       if(on && !/^\d{2}:\d{2}$/.test(t)){ toast('Укажи время'); return; }
       reminderCfg = { on, time: t || '21:00' }; saveReminder();
-      $('remStatus').textContent = remStatusText();
-      close(); toast(on ? 'Буду напоминать в ' + reminderCfg.time : 'Напоминание выключено');
+          close(); toast(on ? 'Буду напоминать в ' + reminderCfg.time : 'Напоминание выключено');
     };
     row.appendChild(save); sh.appendChild(row);
   });
@@ -4933,7 +5028,7 @@ $('rTheme').onclick = () => {
   });
 };
   $('rLogs').onclick = openLogs;
-  $('rRem').onclick = openRemSheet;
+  $('rRems').onclick = openRems;
 
 $('rWipe').onclick = () => {
   const close = sheet('Удалить всё?', sh => {
@@ -4955,6 +5050,393 @@ $('rWipe').onclick = () => {
   });
 };
 
+/* ===== Напоминалки (v30.2) =====
+   Напоминания по времени: дата начала, конец или число дней, пропуски дней недели, промежутков и отдельных дат.
+   kind:'text' — показывает текст; kind:'prompt' — отправляет текст в чат как сообщение ИИ, и ИИ отвечает.
+   Срабатывают, пока дневник открыт. Один раз в день на каждое время. */
+const REMS_K = 'mdiary.rems', REM_LAST_K = 'mdiary.remLast';
+let rems = store.get(REMS_K, []);
+if(!Array.isArray(rems)) rems = [];
+function saveRems(){ store.set(REMS_K, rems); }
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/, TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const WD_NAMES = ['вс','пн','вт','ср','чт','пт','сб'];
+function dayOf(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function addDaysStr(day, n){ const [y, m, d] = day.split('-').map(Number); return dayOf(new Date(y, m - 1, d + n)); }
+function dayList(arr){
+  if(arr === undefined) return undefined;
+  if(!Array.isArray(arr)) return null;
+  return arr.every(x => DAY_RE.test(String(x))) ? [...new Set(arr.map(String))] : null;
+}
+function remDue(r, now){
+  if(r.snoozeUntil) return !!r.active && now >= new Date(r.snoozeUntil);
+  if(!r.active) return false;
+  const today = dayOf(now);
+  if(today < r.start || (r.end && today > r.end)) return false;
+  const skip = r.skip || {};
+  if((skip.weekdays || []).includes(now.getDay())) return false;
+  if((skip.ranges || []).some(g => today >= g.from && today <= g.to)) return false;
+  if((skip.dates || []).includes(today)) return false;
+  const [h, m] = r.time.split(':').map(Number);
+  if(now.getHours() * 60 + now.getMinutes() < h * 60 + m) return false;
+  return r.lastKey !== today + ' ' + r.time;
+}
+function remMark(r, now){
+  r.lastKey = dayOf(now) + ' ' + r.time; delete r.snoozeUntil; saveRems();
+  remLog('сработало', r, r.kind === 'prompt' ? 'в чате' : 'уведомление');
+  store.set(REM_LAST_K, { id:r.id, title:r.title, text:r.text, kind:r.kind, at:now.toISOString() });
+  logEvent('info', 'напоминание', 'Сработало: ' + r.title, { kind:r.kind });
+}
+function checkRems(){
+  const now = new Date();
+  rems.forEach(r => {
+    if(!remDue(r, now)) return;
+    if(r.kind === 'prompt'){
+      if(busy || reviewGenerating) return; // попробуем на следующем тике
+      const content = '[Напоминание «' + r.title + '»] ' + r.text;
+      remMark(r, now);
+      chat.push({ role:'user', content, auto:true }); bubble('u', content); persistChat();
+      runAI();
+    } else {
+      remMark(r, now);
+      if(navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      toast(r.title + ': ' + r.text, { label:'Отложить на час', fn: () => snoozeRem(r.id, Date.now() + 36e5, '1 ч') });
+    }
+  });
+}
+setInterval(checkRems, 30e3);
+function remSkipText(r){
+  const s = r.skip || {}, parts = [];
+  if((s.weekdays || []).length) parts.push('дни недели: ' + s.weekdays.map(n => WD_NAMES[n]).join(', '));
+  if((s.ranges || []).length) parts.push('промежутки: ' + s.ranges.map(g => g.from + '…' + g.to).join(', '));
+  if((s.dates || []).length) parts.push('даты: ' + s.dates.join(', '));
+  return parts.length ? 'пропуски — ' + parts.join('; ') : 'без пропусков';
+}
+function remSummary(r){
+  return [
+    'Время ' + r.time,
+    'С ' + r.start + (r.end ? ' по ' + r.end : ' без даты конца'),
+    r.kind === 'prompt' ? 'как сообщение ИИ' : 'как текст',
+    remSkipText(r)
+  ].join('\n');
+}
+function remBrief(r){
+  return { id:r.id, title:r.title, kind:r.kind, time:r.time, start:r.start, end:r.end || null, active:!!r.active, skips: remSkipText(r) };
+}
+function remFull(r){
+  return { ...remBrief(r), text:r.text, skip:r.skip, last_fired_on: r.lastKey || null };
+}
+// собирает напоминание из аргументов инструмента; cur — текущее при изменении
+function remSpec(a, cur){
+  const today = dayOf(new Date());
+  const base = cur || { id:'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title:'', text:'', kind:'text', time:'', start:today, end:null, active:true, lastKey:null, created:new Date().toISOString() };
+  const s = cur ? cur.skip || {} : {};
+  const r = { ...base, skip: { weekdays:[...(s.weekdays || [])], ranges:[...(s.ranges || [])], dates:[...(s.dates || [])] } };
+  const bad = reason => ({ ok:false, reason });
+  if(a.title !== undefined){ const t = String(a.title).trim(); if(!t || t.length > 60) return bad('название от 1 до 60 символов'); r.title = t; }
+  if(a.text !== undefined){ const t = String(a.text).trim(); if(!t || t.length > 1000) return bad('текст от 1 до 1000 символов'); r.text = t; }
+  if(a.kind !== undefined){ if(!['text','prompt'].includes(a.kind)) return bad('kind: text или prompt'); r.kind = a.kind; }
+  if(a.time !== undefined){ if(!TIME_RE.test(String(a.time))) return bad('время в формате HH:MM'); r.time = String(a.time); }
+  if(a.start !== undefined){ if(!DAY_RE.test(String(a.start))) return bad('start в формате YYYY-MM-DD'); r.start = String(a.start); }
+  if(a.end !== undefined){ if(a.end !== null && !DAY_RE.test(String(a.end))) return bad('end в формате YYYY-MM-DD'); r.end = a.end || null; }
+  if(a.days !== undefined){ const n = Math.floor(Number(a.days)); if(!(n >= 1 && n <= 3650)) return bad('days от 1 до 3650'); r.end = addDaysStr(r.start, n - 1); }
+  if(r.end && r.end < r.start) return bad('дата конца раньше начала');
+  if(a.skip_weekdays !== undefined){
+    const wd = Array.isArray(a.skip_weekdays) ? a.skip_weekdays.map(Number) : null;
+    if(!wd || wd.some(n => !(n >= 0 && n <= 6))) return bad('skip_weekdays: числа от 0 (вс) до 6 (сб)');
+    r.skip.weekdays = [...new Set(wd)];
+  }
+  if(a.skip_ranges !== undefined){
+    const arr = Array.isArray(a.skip_ranges) ? a.skip_ranges : null;
+    if(!arr || arr.some(g => !g || !DAY_RE.test(String(g.from)) || !DAY_RE.test(String(g.to)))) return bad('skip_ranges: [{from, to}] в формате YYYY-MM-DD');
+    r.skip.ranges = arr.map(g => ({ from:String(g.from), to:String(g.to) }));
+  }
+  const setDates = dayList(a.skip_dates);
+  if(setDates === null) return bad('skip_dates: список дат YYYY-MM-DD');
+  if(setDates !== undefined) r.skip.dates = setDates;
+  const addD = dayList(a.skip_dates_add);
+  if(addD === null) return bad('skip_dates_add: список дат YYYY-MM-DD');
+  if(addD) r.skip.dates = [...new Set([...r.skip.dates, ...addD])];
+  const delD = dayList(a.skip_dates_remove);
+  if(delD === null) return bad('skip_dates_remove: список дат YYYY-MM-DD');
+  if(delD) r.skip.dates = r.skip.dates.filter(d => !delD.includes(d));
+  if(a.active !== undefined) r.active = !!a.active;
+  if(!r.title || !r.text || !r.time) return bad('нужны название, текст и время');
+  return { ok:true, rem:r };
+}
+
+// выполнение JS со страницы: асинхронная функция, до 10 секунд, результат — JSON
+async function runJs(code){
+  try {
+    const AF = Object.getPrototypeOf(async function(){}).constructor;
+    const fn = new AF('"use strict";\n' + code);
+    const v = await Promise.race([fn(), new Promise((_, rej) => setTimeout(() => rej(new Error('дольше 10 секунд')), 10000))]);
+    let text; try { text = JSON.stringify(v); } catch(e){ text = String(v); }
+    return { ok:true, result: text === undefined ? 'undefined' : text.slice(0, 4000) };
+  } catch(e){ return { ok:false, reason: String((e && e.message) || e).slice(0, 300) }; }
+}
+// поиск DuckDuckGo через HTML-версию; браузер может не дать запрос напрямую (CORS), тогда нужен прокси
+async function webSearch(query){
+  const target = 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query);
+  const proxy = (store.get('mdiary.webproxy', '') || '').trim();
+  try {
+    const res = await fetch(proxy ? proxy + encodeURIComponent(target) : target);
+    if(!res.ok) return { ok:false, reason:'поиск ответил ' + res.status };
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const items = [...doc.querySelectorAll('.result')].map(el => {
+      const a = el.querySelector('.result__a');
+      if(!a) return null;
+      let href = a.getAttribute('href') || '';
+      const m = href.match(/[?&]uddg=([^&]+)/);
+      if(m) href = decodeURIComponent(m[1]);
+      const sn = el.querySelector('.result__snippet');
+      return { title: a.textContent.trim().slice(0, 160), url: href, snippet: sn ? sn.textContent.trim().slice(0, 300) : '' };
+    }).filter(Boolean).slice(0, 8);
+    return items.length ? { ok:true, query, results: items } : { ok:false, reason:'ничего не найдено' };
+  } catch(e){
+    return { ok:false, reason: proxy ? 'прокси не ответил: ' + e.message : 'браузер не дал запросить DuckDuckGo напрямую (CORS). Нужен прокси, его адрес сохраняется в настройке mdiary.webproxy' };
+  }
+}
+
+function remContextBlock(){
+  const last = store.get(REM_LAST_K, null);
+  if(!last) return '';
+  const when = new Date(last.at);
+  const mins = Math.max(0, Math.round((Date.now() - when.getTime()) / 6e4));
+  const ago = mins < 60 ? mins + ' мин назад' : Math.round(mins / 60) + ' ч назад';
+  const stamp = when.toLocaleString('ru-RU', { day:'numeric', month:'long', hour:'2-digit', minute:'2-digit' });
+  return '\n\nПоследнее напоминание: «' + last.title + '», ' + stamp + ' (' + ago + '). Текст: ' + last.text + ' (' + (last.kind === 'prompt' ? 'пришло тебе как сообщение' : 'показано человеку как уведомление') + ').\nСмотри на время: если напоминание было недавно (примерно в пределах двух часов), можешь мягко напомнить ещё раз, если это уместно. Если давно, просто держи его в контексте и не навязывай.';
+}
+
+const V302_TOOLS_RULES = '\n\nНапоминания (reminder_list, reminder_get, reminder_create, reminder_update, reminder_delete):\n- Напоминания срабатывают в своё время, пока дневник открыт. kind text — человек видит текст. kind prompt — твой текст уходит в чат как сообщение, и ты на него отвечаешь.\n- Создание, изменение и удаление подтверждает человек. Если не назвали название, текст, время или даты, спроси их, а не придумывай. Для выбора из вариантов используй ask_choice.\n- Пропуск одного дня: reminder_update с skip_dates_add. Пропуск дней недели или промежутка — skip_weekdays или skip_ranges.\n- Даты YYYY-MM-DD, время HH:MM. days — сколько дней напоминание работает, начиная со start.\n\nИнтернет и код (web_search, run_js):\n- web_search ищет в DuckDuckGo. Запрос подтверждает человек. Опирайся на результаты и не выдумывай ссылки.\n- run_js выполняет JavaScript на странице дневника. Код показывается человеку, он подтверждает запуск. Используй для вычислений и работы с данными страницы, не для того, что можно сделать обычным инструментом.';
+
+const V302_NAMES = { reminder_list:'Напоминания', reminder_get:'Открываю напоминание', reminder_create:'Создаю напоминание', reminder_update:'Меняю напоминание', reminder_delete:'Удаляю напоминание', web_search:'Поиск в интернете', run_js:'Выполняю JavaScript' };
+Object.assign(TOOL_NAMES, V302_NAMES);
+/* ===== Напоминания: вкладка в профиле, отложить, журнал ===== */
+const REM_LOG_K = 'mdiary.remLog';
+function remLog(action, r, note){
+  const log = store.get(REM_LOG_K, []);
+  log.unshift({ at: new Date().toISOString(), action, id: r ? r.id : '', title: r ? r.title : '', note: note || '' });
+  store.set(REM_LOG_K, log.slice(0, 200));
+}
+function remsStatusText(){
+  if(!rems.length) return 'пока нет';
+  const n = rems.filter(r => r.active).length;
+  return n + ' ' + plural(n, ['активное','активных','активных']) + ' из ' + rems.length;
+}
+function snoozeRem(id, untilMs, label){
+  const r = rems.find(x => x.id === id); if(!r) return;
+  r.snoozeUntil = new Date(untilMs).toISOString(); saveRems();
+  remLog('отложено', r, label);
+  toast('Напомню в ' + new Date(untilMs).toLocaleString('ru-RU', { hour:'2-digit', minute:'2-digit' }));
+}
+function eveningTs(){
+  const d = new Date(); d.setHours(19, 0, 0, 0);
+  if(d <= new Date()) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+function remSwitch(on, onChange){
+  const sw = document.createElement('button'); sw.type = 'button';
+  sw.setAttribute('aria-label', on ? 'выключить' : 'включить');
+  sw.style.cssText = 'flex:0 0 auto;width:46px;height:28px;border-radius:14px;border:none;position:relative;padding:0;transition:background .25s;background:' + (on ? 'var(--accent)' : 'var(--s4)');
+  const knob = document.createElement('span');
+  knob.style.cssText = 'position:absolute;top:3px;left:' + (on ? '21px' : '3px') + ';width:22px;height:22px;border-radius:50%;background:' + (on ? 'var(--on-accent)' : 'var(--muted)') + ';transition:left .25s';
+  sw.appendChild(knob);
+  sw.onclick = e => { e.stopPropagation(); onChange(); };
+  return sw;
+}
+function openRems(){
+  const cl = sheet('Напоминания', sh => {
+    const info = document.createElement('div'); info.className = 'hint'; info.style.marginTop = '0'; info.style.marginBottom = '10px';
+    info.textContent = 'Срабатывают, пока дневник открыт. «Текст» показывается уведомлением, «Сообщение ИИ» уходит в чат, и ИИ отвечает.';
+    sh.appendChild(info);
+    const addB = document.createElement('button'); addB.className = 'btn wide'; addB.textContent = 'Новое напоминание';
+    addB.onclick = () => { cl(); setTimeout(() => openRemEdit(null), 300); };
+    sh.appendChild(addB);
+    const list = rems.slice().sort((a, b) => a.time.localeCompare(b.time));
+    if(!list.length){ const h = document.createElement('div'); h.className = 'hint'; h.style.marginTop = '14px'; h.textContent = 'Напоминаний пока нет.'; sh.appendChild(h); }
+    list.forEach(r => {
+      const it = document.createElement('div'); it.className = 'pitem';
+      it.style.cssText = 'margin-top:8px;display:flex;align-items:center;gap:12px';
+      const main = document.createElement('div'); main.style.cssText = 'flex:1;min-width:0;cursor:pointer';
+      const nm = document.createElement('div'); nm.className = 'pnm'; nm.textContent = r.title + (r.kind === 'prompt' ? ' · ИИ' : '');
+      const ds = document.createElement('div'); ds.className = 'pds';
+      let line = r.time + ' · ' + r.start + (r.end ? ' — ' + r.end : ' — без конца') + ' · ' + remSkipText(r);
+      if(r.snoozeUntil && new Date(r.snoozeUntil) > new Date()) line += ' · отложено до ' + new Date(r.snoozeUntil).toLocaleString('ru-RU', { hour:'2-digit', minute:'2-digit' });
+      ds.textContent = line;
+      main.append(nm, ds);
+      main.onclick = () => { cl(); setTimeout(() => openRemEdit(r.id), 300); };
+      const sw = remSwitch(!!r.active, () => {
+        r.active = !r.active; saveRems(); remLog(r.active ? 'включено' : 'выключено', r);
+        cl(); setTimeout(openRems, 300);
+      });
+      it.append(main, sw);
+      sh.appendChild(it);
+    });
+    const row = document.createElement('div'); row.className = 'btnrow'; row.style.marginTop = '12px';
+    const logB = document.createElement('button'); logB.className = 'btn ghost'; logB.textContent = 'Журнал';
+    logB.onclick = () => { cl(); setTimeout(openRemLog, 300); };
+    row.appendChild(logB); sh.appendChild(row);
+  });
+}
+function openRemEdit(id){
+  const cur = id ? rems.find(x => x.id === id) : null;
+  if(id && !cur){ toast('Напоминание не найдено'); return; }
+  const today = dayOf(new Date());
+  const nowHM = new Date().toTimeString().slice(0, 5);
+  const st = {
+    kind: cur ? cur.kind : 'text',
+    active: cur ? !!cur.active : true,
+    wd: new Set(cur ? cur.skip.weekdays : []),
+    dates: cur ? [...cur.skip.dates] : [],
+    ranges: cur ? cur.skip.ranges.map(g => ({ ...g })) : []
+  };
+  const cl = sheet(cur ? 'Напоминание' : 'Новое напоминание', sh => {
+    const field = (label, el) => {
+      const l = document.createElement('div'); l.className = 'hint'; l.style.margin = '12px 0 6px'; l.textContent = label;
+      sh.append(l, el);
+    };
+    const pillRow = (items, current, onPick) => {
+      const wrap = document.createElement('div'); wrap.className = 'pills';
+      items.forEach(([v, label]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'pill' + (current(v) ? ' on' : ''); b.textContent = label;
+        b.onclick = () => { onPick(v, b); wrap.querySelectorAll('.pill').forEach(x => x.classList.remove('on')); };
+        wrap.appendChild(b);
+      });
+      return wrap;
+    };
+    const tIn = document.createElement('input'); tIn.placeholder = 'например, «Вода»'; tIn.maxLength = 60; tIn.value = cur ? cur.title : '';
+    field('Название', tIn);
+    const xIn = document.createElement('textarea'); xIn.placeholder = 'Текст напоминания или промт для ИИ'; xIn.value = cur ? cur.text : ''; xIn.style.minHeight = '90px';
+    field('Текст', xIn);
+    const kindRow = pillRow([['text','Текст'], ['prompt','Сообщение ИИ']], v => st.kind === v, v => { st.kind = v; });
+    field('Как напоминать', kindRow);
+    const activeRow = pillRow([['on','Включено'], ['off','Выключено']], v => (v === 'on') === st.active, v => { st.active = v === 'on'; });
+    field('Состояние', activeRow);
+    const timeIn = document.createElement('input'); timeIn.type = 'time'; timeIn.value = cur ? cur.time : '';
+    field('Время', timeIn);
+    const startIn = document.createElement('input'); startIn.type = 'date'; startIn.value = cur ? cur.start : today;
+    field('Первый день', startIn);
+    const endIn = document.createElement('input'); endIn.type = 'date'; endIn.value = cur && cur.end ? cur.end : '';
+    field('До даты (необязательно)', endIn);
+    const daysIn = document.createElement('input'); daysIn.type = 'number'; daysIn.min = '1'; daysIn.max = '3650'; daysIn.placeholder = 'или сколько дней, от первого дня';
+    field('Или сколько дней', daysIn);
+    const wdRow = pillRow(WD_NAMES.map((w, n) => [n, w]), n => st.wd.has(n), (n, b) => { st.wd.has(n) ? st.wd.delete(n) : st.wd.add(n); b.classList.toggle('on'); });
+    // выбранные дни оставляем подсвеченными
+    wdRow.querySelectorAll('.pill').forEach((b, n) => b.classList.toggle('on', st.wd.has(n)));
+    field('Пропускать дни недели', wdRow);
+    // отдельные даты
+    const dIn = document.createElement('input'); dIn.type = 'date';
+    const dBox = document.createElement('div'); dBox.className = 'pills'; dBox.style.marginTop = '6px';
+    const paintDates = () => {
+      dBox.textContent = '';
+      st.dates.slice().sort().forEach(d => {
+        const c = document.createElement('button'); c.type = 'button'; c.className = 'pill on'; c.textContent = d + ' ×';
+        c.onclick = () => { st.dates = st.dates.filter(x => x !== d); paintDates(); };
+        dBox.appendChild(c);
+      });
+    };
+    const dAdd = document.createElement('button'); dAdd.className = 'btn ghost'; dAdd.textContent = 'Добавить дату';
+    dAdd.onclick = () => { if(dIn.value && !st.dates.includes(dIn.value)){ st.dates.push(dIn.value); paintDates(); } };
+    const dRow = document.createElement('div'); dRow.className = 'btnrow'; dRow.append(dIn, dAdd);
+    field('Пропустить отдельные даты', dRow);
+    sh.appendChild(dBox); paintDates();
+    // промежутки
+    const fromIn = document.createElement('input'); fromIn.type = 'date';
+    const toIn = document.createElement('input'); toIn.type = 'date';
+    const rBox = document.createElement('div'); rBox.className = 'pills'; rBox.style.marginTop = '6px';
+    const paintRanges = () => {
+      rBox.textContent = '';
+      st.ranges.forEach((g, i) => {
+        const c = document.createElement('button'); c.type = 'button'; c.className = 'pill on'; c.textContent = g.from + ' … ' + g.to + ' ×';
+        c.onclick = () => { st.ranges.splice(i, 1); paintRanges(); };
+        rBox.appendChild(c);
+      });
+    };
+    const rAdd = document.createElement('button'); rAdd.className = 'btn ghost'; rAdd.textContent = 'Добавить промежуток';
+    rAdd.onclick = () => {
+      if(!fromIn.value || !toIn.value || toIn.value < fromIn.value){ toast('Укажи промежуток: начало не позже конца'); return; }
+      st.ranges.push({ from: fromIn.value, to: toIn.value }); paintRanges();
+    };
+    const rRow = document.createElement('div'); rRow.className = 'btnrow'; rRow.style.flexWrap = 'wrap'; rRow.append(fromIn, toIn, rAdd);
+    field('Пропустить промежуток', rRow);
+    sh.appendChild(rBox); paintRanges();
+    // быстрые действия для уже созданного
+    if(cur){
+      const q = document.createElement('div'); q.className = 'btnrow'; q.style.marginTop = '14px';
+      const skipToday = document.createElement('button'); skipToday.className = 'btn ghost'; skipToday.textContent = 'Пропустить сегодня';
+      skipToday.onclick = () => {
+        if(!cur.skip.dates.includes(today)) cur.skip.dates.push(today);
+        saveRems(); remLog('пропуск сегодня', cur); cl(); toast('Сегодня пропущено'); setTimeout(openRems, 300);
+      };
+      const snooz = document.createElement('button'); snooz.className = 'btn ghost'; snooz.textContent = 'Отложить на час';
+      snooz.onclick = () => { snoozeRem(cur.id, Date.now() + 36e5, '1 ч'); cl(); setTimeout(openRems, 300); };
+      const eve = document.createElement('button'); eve.className = 'btn ghost'; eve.textContent = 'Отложить до вечера';
+      eve.onclick = () => { snoozeRem(cur.id, eveningTs(), 'вечером'); cl(); setTimeout(openRems, 300); };
+      q.append(skipToday, snooz, eve); sh.appendChild(q);
+    }
+    const row = document.createElement('div'); row.className = 'btnrow'; row.style.marginTop = '14px';
+    if(cur){
+      const del = document.createElement('button'); del.className = 'btn ghost'; del.style.color = 'var(--danger)'; del.textContent = 'Удалить';
+      del.onclick = () => {
+        if(!window.confirm('Удалить напоминание «' + cur.title + '»?')) return;
+        rems = rems.filter(x => x.id !== cur.id); saveRems(); remLog('удалено', cur);
+        cl(); toast('Удалено'); setTimeout(openRems, 300);
+      };
+      row.appendChild(del);
+    }
+    const save = document.createElement('button'); save.className = 'btn'; save.textContent = 'Сохранить';
+    save.onclick = () => {
+      const days = daysIn.value ? Number(daysIn.value) : null;
+      const a = {
+        title: tIn.value, text: xIn.value, kind: st.kind, active: st.active,
+        time: timeIn.value, start: startIn.value || today, end: endIn.value || null,
+        skip_weekdays: [...st.wd], skip_ranges: st.ranges, skip_dates: st.dates
+      };
+      if(days) a.days = days;
+      const spec = remSpec(a, cur);
+      if(!spec.ok){ toast(spec.reason); return; }
+      const r = spec.rem;
+      if(cur){
+        rems = rems.map(x => x.id === r.id ? { ...r, snoozeUntil: cur.snoozeUntil, lastKey: cur.lastKey } : x);
+      } else {
+        if(r.start === today && r.time <= nowHM) r.lastKey = today + ' ' + r.time;
+        rems.push(r);
+      }
+      saveRems(); remLog(cur ? 'изменено' : 'создано', r);
+      cl(); toast('Сохранено'); setTimeout(openRems, 300);
+    };
+    row.appendChild(save); sh.appendChild(row);
+  });
+}
+function openRemLog(){
+  const log = store.get(REM_LOG_K, []);
+  const cl = sheet('Журнал напоминаний', sh => {
+    if(!log.length){ const h = document.createElement('div'); h.className = 'hint'; h.style.marginTop = '0'; h.textContent = 'Пока пусто.'; sh.appendChild(h); }
+    log.forEach(e => {
+      const row = document.createElement('div'); row.className = 'sh-li';
+      const tx = document.createElement('div'); tx.style.minWidth = '0';
+      const t = document.createElement('div'); t.className = 't';
+      t.textContent = (e.title || 'напоминание') + ' · ' + e.action + (e.note ? ' (' + e.note + ')' : '');
+      const d = document.createElement('div'); d.className = 'd'; d.textContent = fmt(e.at);
+      tx.append(t, d); row.appendChild(tx); sh.appendChild(row);
+    });
+    if(log.length){
+      const clr = document.createElement('button'); clr.className = 'btn ghost wide'; clr.style.marginTop = '12px'; clr.textContent = 'Очистить журнал';
+      clr.onclick = () => { store.set(REM_LOG_K, []); cl(); setTimeout(openRemLog, 300); };
+      sh.appendChild(clr);
+    }
+  });
+}
+
+// пример: прежнее напоминание «записать состояние» становится обычным напоминанием в общем списке, по умолчанию выключено
+if(!store.get('mdiary.remExample', false)){
+  store.set('mdiary.remExample', true);
+  if(!rems.some(r => r.id === 'diary-example')){
+    const t = /^([01]\d|2[0-3]):[0-5]\d$/.test(reminderCfg.time || '') ? reminderCfg.time : '21:00';
+    rems.push({ id:'diary-example', title:'Запись в дневник', text:'Как прошёл день? Запиши состояние.', kind:'text', time:t, start:dayOf(new Date()), end:null, skip:{ weekdays:[], ranges:[], dates:[] }, active:false, lastKey:null, created:new Date().toISOString() });
+    saveRems();
+  }
+}
 /* ===== Старт ===== */
 syncMemFile();
 document.documentElement.dataset.theme = lightTheme ? 'light' : 'dark';
