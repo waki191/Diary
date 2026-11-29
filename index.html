@@ -3564,8 +3564,11 @@ function setTheme(light){
 
 /* ===== Бэкап ===== */
 function exportData(withKeys){
-  return { app:'mdiary', version:10, exportedAt:new Date().toISOString(), entries, chat, summary, stats, selected:[...selected], archive,
-           about: store.get('mdiary.about',''), people, name: store.get(K.name,''), systemPrompt, temperature, memories, aiFiles, reviews, reminder: reminderCfg, customs, ...(withKeys ? { keys } : {}) };
+  return { app:'mdiary', version:11, exportedAt:new Date().toISOString(), entries, chat, summary, stats, selected:[...selected], archive,
+           about: store.get('mdiary.about',''), people, name: store.get(K.name,''), systemPrompt, temperature, memories, aiFiles, reviews, reminder: reminderCfg, customs,
+           profEmo: store.get('mdiary.profEmo', []),
+           settings: { active, chosen, ctx: ctxmap, ttsMode: store.get('mdiary.ttsMode', 'ai'), ttsVoice: store.get('mdiary.ttsVoice', 'nova'), proxy: store.get('mdiary.proxy', '') },
+           ...(withKeys ? { keys } : {}) };
 }
 function downloadText(name, text, mime){
   try {
@@ -3603,11 +3606,12 @@ function importData(file){
     const freshMem = Array.isArray(data.memories) ? data.memories.filter(m => isMem(m) && !haveMem.has(m.id)) : [];
     const haveFiles = new Set(aiFiles.map(f => f.name));
     const freshFiles = Array.isArray(data.aiFiles) ? data.aiFiles.filter(f => isFsFile(f) && !haveFiles.has(f.name)) : [];
+    const freshPeople = Array.isArray(data.people) ? data.people.filter(p => p && p.name && !people.some(x => x.name === p.name)) : [];
     const haveRev = new Set(reviews.map(r => r.id));
     const freshRev = Array.isArray(data.reviews) ? data.reviews.filter(r => isReview(r) && !haveRev.has(r.id)) : [];
     const cl = sheet('Импорт из файла', sh => {
       const info = document.createElement('div'); info.className = 'sh-text';
-      const nothingNew = !fresh.length && !freshArch.length;
+      const nothingNew = !fresh.length && !freshArch.length && !freshPeople.length;
       info.textContent = nothingNew
         ? 'В файле ' + data.entries.length + ' ' + plural(data.entries.length, ['запись','записи','записей']) + ', и все они уже есть в дневнике. Ничего не потеряно, импортировать нечего.'
         : 'Новых записей: ' + fresh.length + ' из ' + data.entries.length + ' в файле.' +
@@ -3626,7 +3630,7 @@ function importData(file){
       const row = document.createElement('div'); row.className = 'btnrow';
       const no = document.createElement('button'); no.className = 'btn ghost'; no.textContent = 'Отмена';
       const yes = document.createElement('button'); yes.className = 'btn'; yes.textContent = 'Импортировать';
-      yes.disabled = !fresh.length && !freshArch.length && !hasKeys;
+      yes.disabled = !fresh.length && !freshArch.length && !freshPeople.length && !hasKeys;
       no.onclick = () => cl();
       yes.onclick = () => {
         entries = entries.concat(fresh); store.set(K.e, entries);
@@ -3636,6 +3640,8 @@ function importData(file){
         if(freshRev.length){ reviews = reviews.concat(freshRev); saveReviews(); }
         if(!store.get('mdiary.about', '') && data.about) store.set('mdiary.about', data.about);
         if(!store.get(K.name, '') && data.name) store.set(K.name, data.name);
+        if(freshPeople.length){ people = people.concat(freshPeople); savePeople(); renderPeople(); }
+        if(!(store.get('mdiary.profEmo', []) || []).length && Array.isArray(data.profEmo) && data.profEmo.length){ profEmo = data.profEmo.slice(0, 5); store.set('mdiary.profEmo', profEmo); renderHeroBg(); }
         selected = new Set(newestIds(5)); persistSel();
         if(keysCb && keysCb.checked){
           keys = data.keys; store.set(K.keys, keys);
@@ -3724,6 +3730,16 @@ function openBackup(){
       if(d.keys && typeof d.keys === 'object'){ keys = d.keys; store.set(K.keys, keys); }
       if(d.systemPrompt){ systemPrompt = d.systemPrompt; store.set(K.sys, systemPrompt); }
       if(d.temperature !== undefined){ temperature = d.temperature; store.set(K.temp, temperature); }
+      if(Array.isArray(d.profEmo)){ profEmo = d.profEmo.slice(0, 5); store.set('mdiary.profEmo', profEmo); renderHeroBg(); }
+      if(d.settings && typeof d.settings === 'object'){
+        const st = d.settings;
+        if(st.active && st.active.provider){ active = st.active; store.set(K.active, active); }
+        if(st.chosen && typeof st.chosen === 'object'){ chosen = st.chosen; store.set(K.chosen, chosen); }
+        if(st.ctx && typeof st.ctx === 'object'){ ctxmap = st.ctx; store.set(K.ctx, ctxmap); }
+        if(st.ttsMode) store.set('mdiary.ttsMode', st.ttsMode);
+        if(st.ttsVoice) store.set('mdiary.ttsVoice', st.ttsVoice);
+        if(typeof st.proxy === 'string') store.set('mdiary.proxy', st.proxy);
+      }
       store.set(K.e, entries); persistChat(); persistSel(); store.set(ARCH, archive);
       close(); renderChat(); renderList(); renderProfile(); renderRetro(); updateCtx();
       toast('Бэкап восстановлен'); logEvent('info','импорт','Данные полностью заменены',{entries:entries.length,chat:chat.length});
