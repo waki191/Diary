@@ -3,7 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Дневник состояния</title>
+<title>Дневник состояния — приватный дневник с AI-чатом</title>
+<meta name="description" content="Локальный дневник в одном HTML-файле: настроение, фото, теги, статистика и AI-чат со своим ключом. Без аккаунта и сервера.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Дневник состояния — приватный дневник с AI-чатом">
+<meta property="og:description" content="Всё хранится в твоём браузере: записи, фото, статистика и AI с твоим ключом. Открой index.html и пиши.">
+<meta property="og:url" content="https://waki191.github.io/Diary/">
+<meta property="og:image" content="https://waki191.github.io/Diary/docs/screenshots/diary-main.png">
+<meta name="twitter:card" content="summary_large_image">
 <script>try{
   if(localStorage.getItem('mdiary.theme')==='"light"')document.documentElement.dataset.theme='light';
   const a=JSON.parse(localStorage.getItem('mdiary.accent')||'"#f4f5f8"');
@@ -693,7 +700,7 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
       <div class="row" id="rLogs"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg></div><div class="tx"><div class="tt">Логи и ошибки</div><div class="vv" id="logStatus"></div></div><span class="ch">›</span></div>
       <div class="row" id="rRems"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></div><div class="tx"><div class="tt">Напоминания</div><div class="vv" id="remsStatus"></div></div><span class="ch">›</span></div>
       <div class="row danger" id="rWipe"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg></div><div class="tx"><div class="tt">Удалить все данные</div></div></div>
-      <div class="appver">Версия файла: v30.3.1</div>
+      <div class="appver">Версия файла: v30.4</div>
     </div>
   </section>
 </div>
@@ -1856,7 +1863,8 @@ $('micEntry').onclick = () => startRec($('text'), $('micEntry'));
 
 /* ===== Фото к записям: IndexedDB =====
    Данные картинок живут в IndexedDB (mdiary-photos), в записи хранятся только id.
-   Фото сжимаются через canvas (до 1600px, JPEG 0.82). Экспорт JSON фото не включает. */
+   Фото сжимаются через canvas (до 1600px, JPEG 0.82). С v30.4 JSON-бэкап включает все фото
+   целиком (data URL в поле photos) и восстанавливает их в IndexedDB при импорте. */
 const PDB = 'mdiary-photos';
 let _pdb = null;
 function photoDB(){

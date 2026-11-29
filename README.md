@@ -6,7 +6,18 @@ A private diary that lives in your browser. Write down what happened and how you
 
 Everything is stored locally in your browser. There is no account, no backend, and no telemetry.
 
-> Current version: **v30.3.1** — `index.html` and `diary-v30.3.1.html`.
+![Diary — new entry screen](docs/screenshots/diary-main.png)
+
+<details>
+<summary>More screenshots</summary>
+
+![Entries list](docs/screenshots/diary-list.png)
+
+![AI chat](docs/screenshots/diary-chat.png)
+
+</details>
+
+> Current version: **v30.4** — `index.html` and `diary-v30.4.html`.
 
 ## Features
 
@@ -38,7 +49,7 @@ Everything is stored locally in your browser. There is no account, no backend, a
 - Ask the assistant for `tools_list` to get the up-to-date list straight from the app.
 
 **Backup and control**
-- JSON export/import of all local data; export includes AI memory and workspace files.
+- JSON export/import of all local data: entries, chat, AI memory and workspace files, and **all photos** as data URLs, restored into IndexedDB on import. API keys are exported only with an explicit toggle.
 - Versioned files in the AI workspace with rollback (up to 5 snapshots).
 - Light/dark theme, accent color, logs and errors screen, "delete all data" button.
 
@@ -53,14 +64,14 @@ Everything is stored locally in your browser. There is no account, no backend, a
 3. Go to **Profile → Providers and keys**, add your API key, and choose a model in the chat.
 4. Optional: enable **GitHub Pages** in the repository settings to host `index.html` as a live demo.
 
-Older releases are kept as standalone files: `diary-v28.3.html`, `diary-v29.3.html`, `diary-v29.4.html`, `diary-v30.html`, `diary-v30.1.html`, `diary-v30.3.1.html`.
+Older releases are kept in [`versions/`](versions/): `diary-v28.3.html`, `diary-v29.3.html`, `diary-v29.4.html`, `diary-v30.html`, `diary-v30.1.html`, `diary-v30.3.1.html`.
 
 ## Privacy
 
 - Entries and settings live in `localStorage`; photos live in IndexedDB on your device.
 - API keys are kept in the browser and sent only to the provider you selected.
 - There is no account, analytics or server-side storage. Clearing site data removes everything — export a backup first.
-- Photos are **not** included in the JSON export; back them up separately if needed.
+- Since v30.4 photos are included in the JSON backup as base64 data URLs. Backups can get large — keep a copy somewhere safe.
 
 ## Contributing
 

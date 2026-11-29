@@ -1,6 +1,14 @@
 # Changelog
 
-All notable changes to Diary are documented here. Each release is also kept as a standalone HTML file (`diary-vX.Y.Z.html`); `index.html` always points to the latest version.
+All notable changes to Diary are documented here. Each release is also kept as a standalone HTML file (`diary-vX.Y.Z.html`); `index.html` always points to the latest version. Older versions live in [`versions/`](versions/).
+
+## v30.4 — 2026-11-29
+
+- Full photo backup: every photo is exported as a data URL in the `photos` field and restored into IndexedDB on import (both "Add" and "Replace" modes).
+- Fixed the outdated note that claimed photos were not included in backups.
+- Added meta description and Open Graph / Twitter Card tags for link previews.
+- Repository presentation: English/Russian READMEs, MIT license, screenshots.
+- See `diary-v30.4.html`.
 
 ## v30.3.1 — 2026-11-29
 
