@@ -513,6 +513,33 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
 .composer #micChat{order:2;background:transparent}
 .composer .send{order:3}
 .composer .micbtn.listening{background:var(--danger);color:#fff}
+.metarow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.metarow .tagbox{margin-top:0}
+.metarow .photorow{margin:0}
+/* v29.2: мелкие кнопки строки тега и фото — такие же круглые тёмные, как микрофон */
+.metarow{margin-top:10px;gap:8px;align-items:center}
+.metarow .tadd{height:38px}
+.metarow .tplus{width:38px;height:38px;min-width:38px;flex:0 0 38px;border-radius:50%;background:var(--s2);color:var(--text);font-size:20px;box-shadow:none}
+.metarow .tfield{height:38px;border-radius:19px;background:var(--s2)}
+.metarow .tadd.open .tfield{background:var(--s3)}
+.metarow .tfield .taginput{height:38px}
+.metarow .tok{width:38px;height:38px;min-width:38px;flex:0 0 38px;border-radius:50%;background:var(--s3);color:var(--text)}
+.metarow .phadd{width:38px;height:38px;min-width:38px;border-radius:50%;background:var(--s2);color:var(--muted);display:grid;place-items:center;padding:0;border:none;box-shadow:none}
+.metarow .phadd svg{width:17px;height:17px}
+/* v29.3: карточка мыслей — текст, фото и строка с тегом и кнопкой фото внизу, как у поля чата */
+.tcard{background:var(--s1);border-radius:24px;padding:14px 14px 12px}
+.tcard textarea{background:transparent;padding:4px 2px 0;min-height:110px;border:none;box-shadow:none}
+.tcard textarea:focus{background:transparent;box-shadow:none}
+.tcard .photorow{margin:6px 0 0;gap:8px}
+.tfoot{display:flex;align-items:center;gap:8px;margin-top:10px}
+.tfoot .tagbox{flex:1;min-width:0;margin:0}
+.tfoot .tadd{height:38px}
+.tfoot .tplus{width:38px;height:38px;min-width:38px;flex:0 0 38px;border-radius:50%;background:var(--s2);color:var(--text);font-size:20px;box-shadow:none}
+.tfoot .tfield{height:38px;border-radius:19px;background:var(--s2)}
+.tfoot .tadd.open .tfield{background:var(--s3)}
+.tfoot .taginput{height:38px}
+.tfoot .tok{width:38px;height:38px;min-width:38px;flex:0 0 38px;border-radius:50%;background:var(--s3);color:var(--text)}
+.phAddBtn{width:38px;height:38px;min-width:38px;flex:0 0 38px}
 </style>
 
 
@@ -534,7 +561,10 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
       <div class="ends"><span>легко</span><span>тяжело</span></div>
     </div>
     <div class="labelrow"><div class="label">Мысли и события</div><button class="micbtn sm" id="micEntry" aria-label="Диктовать"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></button></div>
-    <textarea id="text" placeholder="Что случилось, что чувствую…"></textarea>
+    <div class="tcard">
+      <textarea id="text" placeholder="Что случилось, что чувствую…"></textarea>
+      <div class="photorow" id="newPhotos"></div>
+      <div class="tfoot">
     <div class="tagbox" id="tagBox">
       <div class="tadd" id="tagAdd">
         <button type="button" class="tplus" id="tagPlus" aria-label="Добавить тег">+</button>
@@ -544,7 +574,9 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
         <button type="button" class="tok" id="tagOk" aria-label="Принять тег"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 6"/></svg></button>
       </div>
     </div>
-    <div class="photorow" id="newPhotos"></div>
+    <button type="button" class="micbtn phAddBtn" id="photoAdd" aria-label="Добавить фото"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z"/><path d="M8.5 11a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM21 15l-5-5-11 10"/></svg></button>
+      </div>
+    </div>
     <input type="file" id="photoIn" hidden multiple accept="image/*">
     <button class="cta" id="saveBtn" disabled>Сохранить</button>
     <div class="label">Из прошлого</div>
@@ -587,7 +619,7 @@ button{transition:transform .3s var(--ease-spring),background .35s var(--ease-ou
       <div class="composer">
         <textarea id="input" rows="1" placeholder="Напиши сообщение…"></textarea>
         <button class="micbtn" id="attachBtn" aria-label="Прикрепить файл"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49l8.49-8.49a4 4 0 0 1 5.66 5.66l-8.49 8.48a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-        <input type="file" id="fileIn" hidden multiple accept=".txt,.md,.json,.csv,.js,.py,.html,.css,.xml,.yaml,.yml,.log,.ini,.bat,.sh,.ts,.tsx,.jsx,.svg,text/*">
+        <input type="file" id="fileIn" hidden multiple accept="image/*,.txt,.md,.json,.csv,.log,.html,.js,.css">
         <button class="micbtn" id="micChat" aria-label="Диктовать"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg></button>
         <button class="send" id="send" aria-label="Отправить"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
       </div>
@@ -1395,11 +1427,6 @@ renderMoodBg();
 let newPhotos = []; // dataURL до сохранения
 function renderNewPhotos(){
   const box = $('newPhotos'); box.textContent = '';
-  const add = document.createElement('button'); add.className = 'phadd'; add.type = 'button';
-  add.setAttribute('aria-label', 'Добавить фото');
-  add.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z"/><path d="M8.5 11a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM21 15l-5-5-11 10"/></svg>';
-  add.onclick = () => $('photoIn').click();
-  box.appendChild(add);
   newPhotos.forEach((d, i) => {
     const t = document.createElement('div'); t.className = 'phthumb';
     const im = document.createElement('img'); im.src = d; im.alt = 'фото';
@@ -1408,6 +1435,7 @@ function renderNewPhotos(){
     t.append(im, x); box.appendChild(t);
   });
 }
+$('photoAdd').onclick = () => $('photoIn').click();
 $('photoIn').onchange = e => {
   const files = [...(e.target.files || [])];
   e.target.value = '';
@@ -1806,6 +1834,8 @@ function compressImage(dataUrl){
 /* ===== Загрузка файлов в Папку ИИ ===== */
 const FS_UPLOAD_MAX = 200 * 1024; // байт на один файл
 let pendingFiles = [];
+let pendingImgs = []; // имена картинок из Папки ИИ, приложенных к следующему сообщению
+let turnImgs = [];   // картинки, которые уходят модели в текущем запросе
 function renderFChips(){
   const box = $('fchips');
   box.hidden = !pendingFiles.length;
@@ -1814,7 +1844,7 @@ function renderFChips(){
     const c = document.createElement('div'); c.className = 'fchip';
     const fn = document.createElement('span'); fn.className = 'fn'; fn.textContent = name;
     const fx = document.createElement('button'); fx.className = 'fx'; fx.textContent = '×'; fx.setAttribute('aria-label', 'Убрать из сообщения');
-    fx.onclick = () => { pendingFiles = pendingFiles.filter(x => x !== name); renderFChips(); };
+    fx.onclick = () => { pendingFiles = pendingFiles.filter(x => x !== name); pendingImgs = pendingImgs.filter(x => x !== name); renderFChips(); };
     c.append(fn, fx); box.appendChild(c);
   });
 }
@@ -1827,10 +1857,56 @@ function attachTextFile(name, text){
   return true;
 }
 $('attachBtn').onclick = () => $('fileIn').click();
+function compressImage(file){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let max = 1024, q = 0.8, out = '';
+      for(let tries = 0; tries < 6; tries++){
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        out = c.toDataURL('image/jpeg', q);
+        if(out.length <= FS_TEXT_MAX - 100) break;
+        max = Math.round(max * 0.75); q = Math.max(0.5, q - 0.1);
+      }
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('картинка не открылась')); };
+    img.src = url;
+  });
+}
+async function attachImage(file){
+  try {
+    const dataUrl = await compressImage(file);
+    const base = (file.name || 'фото').replace(/\.[^.]+$/, '') || 'фото';
+    const r = fsWrite('фото/' + base + '.jpg', dataUrl, false, 'user');
+    if(!r.ok){ toast(r.reason); return; }
+    if(!pendingImgs.includes(r.name)) pendingImgs.push(r.name);
+    if(!pendingFiles.includes(r.name)) pendingFiles.push(r.name);
+    renderFChips();
+    toast('Фото прикреплено и сохранено в папке ИИ');
+  } catch(err){ toast('Не получилось открыть фото'); }
+}
+// картинки текущего сообщения уходят модели как изображения (только в последнем сообщении пользователя)
+function withImgs(msgs){
+  if(!turnImgs.length) return msgs;
+  let li = -1;
+  msgs.forEach((m, i) => { if(m.role === 'user') li = i; });
+  if(li < 0) return msgs;
+  return msgs.map((m, i) => i !== li ? m : {
+    role: 'user',
+    content: [{ type:'text', text: String(m.content) }, ...turnImgs.map(n => ({ type:'image_url', image_url:{ url: ((aiFiles.find(f => f.name === n) || {}).text) || '' } }))]
+  });
+}
 $('fileIn').onchange = e => {
   const files = [...(e.target.files || [])];
   e.target.value = '';
   files.forEach(f => {
+    if(f.type && f.type.startsWith('image/')){ attachImage(f); return; }
     if(f.size > FS_UPLOAD_MAX){ toast('«' + f.name + '» больше 200 КБ — пропущен'); return; }
     const reader = new FileReader();
     reader.onload = () => attachTextFile(f.name, String(reader.result || ''));
@@ -2440,7 +2516,7 @@ async function callAI(messages, onDelta, tools, onReason){
         ? [{ ...messages[0], content: buildSystem(false) }, ...messages.slice(1)]
         : messages;
       return streamRequest(P.base + '/chat/completions', headers,
-        { model, messages: msgs, temperature, ...(withTools ? { tools } : {}) }, wrapped);
+        { model, messages: withImgs(msgs), temperature, ...(withTools ? { tools } : {}) }, wrapped);
     };
     const useTools = !!tools && !toolsOff.has(key) && P.proto !== 'cvron';
     logEvent('info', 'запрос', 'Отправка: ' + P.label + ' · ' + model, { url: P.base, messages: messages.length, tools: useTools, stream: true });
@@ -2719,6 +2795,7 @@ async function runAI(){
   $('send').classList.add('busy'); $('send').innerHTML = STOP_ICON; abortCtl = new AbortController();
   await maybeCompact();
   const task = (chat.slice().reverse().find(x => x.role === 'user') || {}).content || '';
+  turnImgs = (chat.slice().reverse().find(x => x.role === 'user') || {}).imgs || [];
   const turn = { segs:[], runId:0, gopen:{}, final:'', toolSteps:0, log:[] };
   const row = document.createElement('div'); row.className = 'row-m a';
   const host = document.createElement('div'); host.className = 'turn';
@@ -3004,13 +3081,15 @@ async function send(){
   const input = $('input'), text = input.value.trim();
   if(!text || busy) return;
   if(reviewGenerating){ toast('Сейчас пишется обзор, подожди или останови его'); return; }
-  const attached = pendingFiles.slice();
+  const imgs = pendingImgs.slice();
+  const attached = pendingFiles.filter(n => !imgs.includes(n));
   const note = attached.length
     ? '\n\n[К сообщению приложены файлы: ' + attached.join(', ') + ' — они уже сохранены в твоей папке. Найди их через fs_list, прочитай fs_read и работай с содержимым; правки через fs_write сохраняют прежние версии.]'
     : '';
   input.value = ''; autoGrow();
-  pendingFiles = []; renderFChips();
-  chat.push({ role:'user', content:text + note }); bubble('u', text + note); persistChat();
+  pendingFiles = []; pendingImgs = []; renderFChips();
+  const imgNote = imgs.length ? '\n\n[приложено фото: ' + imgs.join(', ') + ']' : '';
+  chat.push({ role:'user', content:text + note + imgNote, imgs }); bubble('u', text + note + imgNote); persistChat();
   await runAI();
 }
 async function regenerate(){
