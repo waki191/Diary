@@ -3995,8 +3995,8 @@ async function quickExport(){
   if(!downloadText('mdiary-backup-' + new Date().toISOString().slice(0,10) + '.json', JSON.stringify(data, null, 2))) return;
   store.set('mdiary.lastexport', new Date().toISOString());
   const d = new Date().toISOString();
-  $('backupStatus').textContent = entries.length + ' ' + plural(entries.length, ['запись','записи','записей']) + ' · бэкап ' + fmtDay(d);
-  toast('Бэкап скачан'); logEvent('info','экспорт','Быстрый бэкап скачан',{entries:entries.length, chat:chat.length});
+  $('backupStatus').textContent = entries.length + ' ' + plural(entries.length, ['запись','записи','записей']) + ' · фото ' + data.photos.length + ' · бэкап ' + fmtDay(d);
+  toast('Бэкап скачан: фото ' + data.photos.length + ' внутри'); logEvent('info','экспорт','Быстрый бэкап скачан',{entries:entries.length, chat:chat.length, photos:data.photos.length});
 }
 function isEntry(e){
   return e && typeof e.id === 'string' && typeof e.when === 'string' && !isNaN(new Date(e.when))
